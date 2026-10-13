@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_entry"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_new"
+        android:shortcutShortLabel="@string/shortcut_new_entry"
+        android:shortcutLongLabel="@string/shortcut_new_entry_long">
+        <intent
+            android:action="com.ryang.journal.NEW_ENTRY"
+            android:targetPackage="${applicationId}"
+            android:targetClass="com.ryang.journal.MainActivity" />
+    </shortcut>
+</shortcuts>

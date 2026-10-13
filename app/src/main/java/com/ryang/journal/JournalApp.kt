@@ -1,0 +1,93 @@
+package com.ryang.journal
+
+import android.app.Application
+import android.content.Context
+import com.ryang.journal.core.EntryStat
+import com.ryang.journal.data.JournalRepository
+import com.ryang.journal.data.backup.BackupManager
+import com.ryang.journal.data.db.AppDatabase
+import com.ryang.journal.data.io.DataManager
+import com.ryang.journal.data.io.PdfExporter
+import com.ryang.journal.data.media.ImportedMedia
+import com.ryang.journal.data.media.MediaFiles
+import com.ryang.journal.data.media.VoiceRecorder
+import com.ryang.journal.data.net.PlaceFinder
+import com.ryang.journal.data.net.WeatherClient
+import com.ryang.journal.data.settings.SecretStore
+import com.ryang.journal.data.settings.SettingsRepository
+import com.ryang.journal.lock.LockManager
+import com.ryang.journal.notify.ReminderScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/** Something another app sent to Journal ("Share to Journal") that is waiting to become an entry. */
+data class SharedContent(val text: String, val subject: String, val photos: List<ImportedMedia>)
+
+/** What MainActivity was asked to do by an intent: a shortcut, a notification tap, or a share. */
+sealed interface Incoming {
+    data object NewEntry : Incoming
+    data class Share(val content: SharedContent) : Incoming
+}
+
+/** Hand-rolled dependency container: one instance of everything, created with the process. */
+class AppContainer(context: Context) {
+    val appContext: Context = context.applicationContext
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val db: AppDatabase = AppDatabase.build(context)
+    val media = MediaFiles(context)
+    val repo = JournalRepository(db, media)
+    val settings = SettingsRepository(context)
+    val secrets = SecretStore(context)
+    val dataManager = DataManager(
+        context, db, repo, settings,
+        appVersion = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty(),
+    )
+    val backups = BackupManager(context, repo, dataManager, settings, secrets)
+    val lock = LockManager(context, settings, secrets)
+    val reminders = ReminderScheduler(context)
+    val places = PlaceFinder(context)
+    val weather = WeatherClient()
+    val pdf = PdfExporter(media)
+    val recorder = VoiceRecorder(context, media)
+
+    /** Set by MainActivity when an intent wants an entry written; the navigation takes it and clears it. */
+    val incoming = MutableStateFlow<Incoming?>(null)
+
+    /** Null until the first read finishes, so a screen can tell "still loading" from "no entries yet". */
+    val stats: StateFlow<List<EntryStat>?> = repo.stats.stateIn(appScope, SharingStarted.Eagerly, null)
+}
+
+class JournalApp : Application() {
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+        val c = container
+        c.repo.onChanged = { c.backups.onDataChanged() }
+        c.appScope.launch {
+            c.repo.ensureDefaults()
+            c.repo.purgeExpiredTrash()
+            c.repo.sweepOrphanMedia()
+            val s = c.settings.current()
+            c.reminders.apply(s)
+        }
+        // keep the backup schedule and the reminder in step with their settings
+        c.settings.backup.distinctUntilChanged { a, b -> a.auto == b.auto && a.wifiOnly == b.wifiOnly && a.anyActive == b.anyActive }
+            .onEach { c.backups.rememberWifiOnly(it.wifiOnly); c.backups.applySchedule(it) }
+            .launchIn(c.appScope)
+        c.settings.settings.distinctUntilChanged { a, b -> a.reminderEnabled == b.reminderEnabled && a.reminder == b.reminder }
+            .onEach { c.reminders.apply(it) }
+            .launchIn(c.appScope)
+    }
+}

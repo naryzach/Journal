@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- everything sits inside the adaptive-icon safe zone (the middle ~66 of 108) so no mask shape clips it -->
+    <group android:scaleX="0.78" android:scaleY="0.78" android:pivotX="54" android:pivotY="54">
+    <!-- page block (shadow edge) -->
+    <path
+        android:fillColor="#FFD9CFBC"
+        android:pathData="M32,30 L78,30 Q82,30 82,34 L82,80 Q82,84 78,84 L32,84 Z" />
+    <!-- cover -->
+    <path
+        android:fillColor="#FFFAF7F2"
+        android:pathData="M30,27 L74,27 Q78,27 78,31 L78,77 Q78,81 74,81 L30,81 Z" />
+    <!-- spine -->
+    <path
+        android:fillColor="#FFE4D9C4"
+        android:pathData="M30,27 L38,27 L38,81 L30,81 Z" />
+    <!-- bookmark ribbon -->
+    <path
+        android:fillColor="#FFC8643B"
+        android:pathData="M60,27 L70,27 L70,50 L65,45 L60,50 Z" />
+    <!-- ruled lines -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M45,58 L70,58 M45,66 L70,66 M45,74 L62,74"
+        android:strokeColor="#FF2F5D50"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round" />
+    </group>
+</vector>
