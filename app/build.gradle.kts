@@ -92,4 +92,5 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation("org.xerial:sqlite-jdbc:3.47.1.0")
 }

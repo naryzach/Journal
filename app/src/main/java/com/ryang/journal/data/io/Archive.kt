@@ -15,6 +15,8 @@ object Archive {
     const val MANIFEST = "manifest.json"
     const val JOURNALS = "journals.json"
     const val TEMPLATES = "templates.json"
+    const val HABITS = "habits.json"
+    const val HABIT_RECORDS = "habit_records.json"
     const val SETTINGS = "settings.json"
     const val ENTRIES = "entries.jsonl"
     const val MEDIA_DIR = "media/"
@@ -74,7 +76,37 @@ data class EntryDto(
 @Serializable
 data class TemplateDto(val id: String, val name: String, val title: String = "", val body: String = "", val tags: String = "", val sortOrder: Int = 0)
 
+@Serializable
+data class HabitDto(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val color: Int = 0,
+    val icon: String = "✓",
+    val type: Int = 0,
+    val targetValue: Double = 1.0,
+    val unit: String = "",
+    val frequencyType: Int = 0,
+    val daysOfWeek: Int = 127,
+    val targetDaysPerWeek: Int = 7,
+    val reminderTime: String? = null,
+    val archived: Boolean = false,
+    val sortOrder: Int = 0,
+    val createdAt: Long = 0,
+)
+
+@Serializable
+data class HabitRecordDto(
+    val habitId: String,
+    val dayEpoch: Long,
+    val value: Double = 1.0,
+    val completed: Boolean = true,
+    val notes: String = "",
+    val updatedAt: Long = 0,
+)
+
 enum class ImportMode { MERGE, REPLACE }
+
 
 class ImportException(message: String) : Exception(message)
 
@@ -84,12 +116,18 @@ data class ImportReport(
     val skipped: Int = 0,
     val media: Int = 0,
     val warnings: List<String> = emptyList(),
+    val templates: Int = 0,
+    val habits: Int = 0,
+    val habitRecords: Int = 0,
 ) {
     val summary: String
         get() {
             val changes = buildList {
                 if (added > 0) add("$added new ${if (added == 1) "entry" else "entries"}")
                 if (updated > 0) add("$updated updated")
+                if (templates > 0) add("$templates ${if (templates == 1) "template" else "templates"}")
+                if (habits > 0) add("$habits ${if (habits == 1) "habit" else "habits"}")
+                if (habitRecords > 0) add("$habitRecords check-${if (habitRecords == 1) "off" else "offs"}")
             }
             var text = when {
                 changes.isNotEmpty() -> changes.joinToString(", ")
@@ -103,5 +141,14 @@ data class ImportReport(
             return "$text."
         }
 
-    operator fun plus(o: ImportReport) = ImportReport(added + o.added, updated + o.updated, skipped + o.skipped, media + o.media, warnings + o.warnings)
+    operator fun plus(o: ImportReport) = ImportReport(
+        added + o.added,
+        updated + o.updated,
+        skipped + o.skipped,
+        media + o.media,
+        warnings + o.warnings,
+        templates + o.templates,
+        habits + o.habits,
+        habitRecords + o.habitRecords,
+    )
 }

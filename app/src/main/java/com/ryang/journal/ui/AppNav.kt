@@ -1,6 +1,11 @@
 package com.ryang.journal.ui
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
@@ -18,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -50,10 +56,13 @@ import com.ryang.journal.ui.more.TagsScreen
 import com.ryang.journal.ui.more.TemplatesScreen
 import com.ryang.journal.ui.more.TrashScreen
 import com.ryang.journal.ui.timeline.TimelineScreen
+import androidx.compose.material.icons.filled.CheckCircle
+import com.ryang.journal.ui.habits.HabitsScreen
 
 private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
     TIMELINE("timeline", "Journal", Icons.AutoMirrored.Filled.MenuBook),
     CALENDAR("calendar", "Calendar", Icons.Filled.CalendarMonth),
+    HABITS("habits", "Habits", Icons.Filled.CheckCircle),
     INSIGHTS("insights", "Insights", Icons.Filled.Insights),
     MORE("more", "More", Icons.Filled.MoreHoriz),
 }
@@ -107,10 +116,12 @@ fun AppNav() {
                     NavigationBarItem(
                         selected = route == tab.route,
                         onClick = {
-                            nav.navigate(tab.route) {
-                                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
+                            if (route != tab.route) {
+                                nav.navigate(tab.route) {
+                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
                             }
                         },
                         icon = { Icon(tab.icon, null) },
@@ -120,7 +131,63 @@ fun AppNav() {
             }
         },
     ) { padding ->
-        NavHost(nav, startDestination = Tab.TIMELINE.route, modifier = Modifier.padding(padding).consumeWindowInsets(padding)) {
+        val tabRoutes = remember { Tab.entries.map { it.route }.toSet() }
+
+        NavHost(
+            navController = nav,
+            startDestination = Tab.TIMELINE.route,
+            modifier = Modifier
+                .padding(padding)
+                .consumeWindowInsets(padding),
+            enterTransition = {
+                val fromTab = initialState.destination.route in tabRoutes
+                val toTab = targetState.destination.route in tabRoutes
+                if (fromTab && toTab) {
+                    fadeIn(animationSpec = tween(90))
+                } else {
+                    slideIntoContainer(
+                        AnimatedContentTransitionScope.SlideDirection.Start,
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                    ) + fadeIn(animationSpec = tween(150))
+                }
+            },
+            exitTransition = {
+                val fromTab = initialState.destination.route in tabRoutes
+                val toTab = targetState.destination.route in tabRoutes
+                if (fromTab && toTab) {
+                    fadeOut(animationSpec = tween(70))
+                } else {
+                    slideOutOfContainer(
+                        AnimatedContentTransitionScope.SlideDirection.Start,
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                    ) + fadeOut(animationSpec = tween(150))
+                }
+            },
+            popEnterTransition = {
+                val fromTab = initialState.destination.route in tabRoutes
+                val toTab = targetState.destination.route in tabRoutes
+                if (fromTab && toTab) {
+                    fadeIn(animationSpec = tween(90))
+                } else {
+                    slideIntoContainer(
+                        AnimatedContentTransitionScope.SlideDirection.End,
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                    ) + fadeIn(animationSpec = tween(150))
+                }
+            },
+            popExitTransition = {
+                val fromTab = initialState.destination.route in tabRoutes
+                val toTab = targetState.destination.route in tabRoutes
+                if (fromTab && toTab) {
+                    fadeOut(animationSpec = tween(70))
+                } else {
+                    slideOutOfContainer(
+                        AnimatedContentTransitionScope.SlideDirection.End,
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                    ) + fadeOut(animationSpec = tween(150))
+                }
+            },
+        ) {
             composable(Tab.TIMELINE.route) {
                 TimelineScreen(
                     onOpenEntry = nav::openEntry,
@@ -130,6 +197,7 @@ fun AppNav() {
                 )
             }
             composable(Tab.CALENDAR.route) { CalendarScreen(onOpenEntry = nav::openEntry, onWriteForDay = { day -> nav.newEntry(day = day) }) }
+            composable(Tab.HABITS.route) { HabitsScreen() }
             composable(Tab.INSIGHTS.route) { InsightsScreen(onOpenTag = nav::openTag) }
             composable(Tab.MORE.route) { MoreScreen(nav = { nav.navigate(it) }) }
 

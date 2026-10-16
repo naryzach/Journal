@@ -116,3 +116,53 @@ data class EntryRow(
 data class TagCount(val tag: String, val count: Int)
 
 data class MediaTotals(val count: Int, val bytes: Long)
+
+object HabitType {
+    const val YES_NO = 0
+    const val NUMERIC = 1
+}
+
+object FrequencyType {
+    const val EVERY_DAY = 0
+    const val SPECIFIC_DAYS = 1
+    const val DAYS_PER_WEEK = 2
+}
+
+@Entity(
+    tableName = "habits",
+    indices = [Index("sortOrder"), Index("archived")]
+)
+data class HabitEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val description: String = "",
+    val color: Int,
+    val icon: String = "✓",
+    val type: Int = HabitType.YES_NO,
+    val targetValue: Double = 1.0,
+    val unit: String = "",
+    val frequencyType: Int = FrequencyType.EVERY_DAY,
+    /** Bitmask for days of week: Mon=1, Tue=2, Wed=4, Thu=8, Fri=16, Sat=32, Sun=64. 127 = every day. */
+    val daysOfWeek: Int = 127,
+    val targetDaysPerWeek: Int = 7,
+    val reminderTime: String? = null,
+    val archived: Boolean = false,
+    val sortOrder: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+    tableName = "habit_records",
+    primaryKeys = ["habitId", "dayEpoch"],
+    foreignKeys = [ForeignKey(HabitEntity::class, parentColumns = ["id"], childColumns = ["habitId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("dayEpoch"), Index("habitId")]
+)
+data class HabitRecordEntity(
+    val habitId: String,
+    val dayEpoch: Long,
+    val value: Double = 1.0,
+    val completed: Boolean = true,
+    val notes: String = "",
+    val updatedAt: Long = System.currentTimeMillis(),
+)
+

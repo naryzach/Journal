@@ -45,10 +45,11 @@ class AppContainer(context: Context) {
     val db: AppDatabase = AppDatabase.build(context)
     val media = MediaFiles(context)
     val repo = JournalRepository(db, media)
+    val habits = com.ryang.journal.data.HabitRepository(db)
     val settings = SettingsRepository(context)
     val secrets = SecretStore(context)
     val dataManager = DataManager(
-        context, db, repo, settings,
+        context, db, repo, settings, habits,
         appVersion = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty(),
     )
     val backups = BackupManager(context, repo, dataManager, settings, secrets)
@@ -75,6 +76,8 @@ class JournalApp : Application() {
         container = AppContainer(this)
         val c = container
         c.repo.onChanged = { c.backups.onDataChanged() }
+        c.habits.onChanged = { c.backups.onDataChanged() }
+
         c.appScope.launch {
             c.repo.ensureDefaults()
             c.repo.purgeExpiredTrash()

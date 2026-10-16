@@ -274,14 +274,14 @@ fun DataScreen(onBack: () -> Unit) {
             Action(Icons.AutoMirrored.Filled.TextSnippet, "Plain text", "All the writing in one .txt file.", enabled = vm.busy == null && vm.scopeCount > 0) { save(ExportKind.TEXT) }
 
             SectionTitle("Import")
-            Action(Icons.Filled.Upload, "From a file", "A Journal backup (.zip or encrypted .enc), a Day One export (.json or .zip), a zip of Markdown / text notes, or single .md / .txt files.", enabled = vm.busy == null) {
+            Action(Icons.Filled.Upload, "From a file", "A Journal backup (.zip or encrypted .enc), a Diarium export (.diary), a Loop Habit Tracker backup (.db), a Day One export (.json or .zip), a zip of Markdown / text notes, or single .md / .txt files.", enabled = vm.busy == null) {
                 c.lock.expectExternalScreen(); filePicker.launch(arrayOf("*/*"))
             }
             Action(Icons.Filled.Folder, "From a folder of notes", "Reads every .md and .txt in the folder and below, and the pictures they link to.", enabled = vm.busy == null) {
                 c.lock.expectExternalScreen(); folderPicker.launch(null)
             }
             Text(
-                "Entries you already have are never duplicated, so it's safe to import the same file twice. Day One entries come in with their photos, tags, places and weather.",
+                "Entries and habits you already have are never duplicated, so it's safe to import the same file twice. Diarium and Day One entries come in with their photos and tags. Loop habits come in with their full check-off history, streaks, and numeric targets.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -329,7 +329,7 @@ fun DataScreen(onBack: () -> Unit) {
                         Text("If it is a Journal backup:", style = MaterialTheme.typography.labelLarge)
                         OptionRow(mode == ImportMode.MERGE, "Merge with what's here", "Keeps your entries; adds missing ones and newer versions") { mode = ImportMode.MERGE }
                         OptionRow(mode == ImportMode.REPLACE, "Replace everything", "Makes this phone match the backup. Entries written since are deleted.") { mode = ImportMode.REPLACE }
-                        Text("Day One exports and notes are always added alongside what you have.", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Diarium and Day One exports and notes are always added alongside what you have.", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
                 confirmButton = {

@@ -224,3 +224,64 @@ interface TemplateDao {
     @Query("DELETE FROM templates")
     suspend fun deleteAll()
 }
+
+@Dao
+interface HabitDao {
+    @Query("SELECT * FROM habits WHERE archived = 0 ORDER BY sortOrder, createdAt")
+    fun observeActive(): Flow<List<HabitEntity>>
+
+    @Query("SELECT * FROM habits ORDER BY sortOrder, createdAt")
+    fun observeAll(): Flow<List<HabitEntity>>
+
+    @Query("SELECT * FROM habits WHERE id = :id")
+    suspend fun get(id: String): HabitEntity?
+
+    @Query("SELECT * FROM habits ORDER BY sortOrder, createdAt")
+    suspend fun all(): List<HabitEntity>
+
+    @Upsert
+    suspend fun upsert(habit: HabitEntity)
+
+    @Upsert
+    suspend fun upsertAll(habits: List<HabitEntity>)
+
+    @Query("DELETE FROM habits WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM habits")
+    suspend fun deleteAll()
+
+    @Query("SELECT * FROM habit_records WHERE dayEpoch = :dayEpoch")
+    fun observeRecordsForDay(dayEpoch: Long): Flow<List<HabitRecordEntity>>
+
+    @Query("SELECT * FROM habit_records WHERE dayEpoch = :dayEpoch")
+    suspend fun recordsForDay(dayEpoch: Long): List<HabitRecordEntity>
+
+    @Query("SELECT * FROM habit_records WHERE habitId = :habitId ORDER BY dayEpoch DESC")
+    fun observeRecordsForHabit(habitId: String): Flow<List<HabitRecordEntity>>
+
+    @Query("SELECT * FROM habit_records WHERE habitId = :habitId ORDER BY dayEpoch DESC")
+    suspend fun recordsForHabit(habitId: String): List<HabitRecordEntity>
+
+    @Query("SELECT * FROM habit_records WHERE dayEpoch BETWEEN :startDay AND :endDay")
+    fun observeRecordsBetween(startDay: Long, endDay: Long): Flow<List<HabitRecordEntity>>
+
+    @Query("SELECT * FROM habit_records WHERE dayEpoch BETWEEN :startDay AND :endDay")
+    suspend fun recordsBetween(startDay: Long, endDay: Long): List<HabitRecordEntity>
+
+    @Query("SELECT * FROM habit_records")
+    suspend fun allRecords(): List<HabitRecordEntity>
+
+    @Upsert
+    suspend fun upsertRecord(record: HabitRecordEntity)
+
+    @Upsert
+    suspend fun upsertRecords(records: List<HabitRecordEntity>)
+
+    @Query("DELETE FROM habit_records WHERE habitId = :habitId AND dayEpoch = :dayEpoch")
+    suspend fun deleteRecord(habitId: String, dayEpoch: Long)
+
+    @Query("DELETE FROM habit_records")
+    suspend fun deleteAllRecords()
+}
+

@@ -1,19 +1,26 @@
 package com.ryang.journal.data.io
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import androidx.room.withTransaction
 import com.ryang.journal.core.BackupCrypto
 import com.ryang.journal.core.DayOneEntry
 import com.ryang.journal.core.DayOneImport
+import com.ryang.journal.core.DiariumImport
+import com.ryang.journal.core.DiariumMediaKind
+import com.ryang.journal.core.EntryTemplate
 import com.ryang.journal.core.ExportEntry
 import com.ryang.journal.core.ExportMedia
+import com.ryang.journal.core.LoopHabitsImport
 import com.ryang.journal.core.MarkdownExport
 import com.ryang.journal.core.Md
 import com.ryang.journal.core.NoteImport
 import com.ryang.journal.core.TagNames
 import com.ryang.journal.core.TextExport
+import com.ryang.journal.data.HabitRepository
 import com.ryang.journal.data.JournalRepository
 import com.ryang.journal.data.db.AppDatabase
 import com.ryang.journal.data.db.AttachmentEntity
@@ -21,6 +28,9 @@ import com.ryang.journal.data.db.AttachmentKind
 import com.ryang.journal.data.db.EntryEntity
 import com.ryang.journal.data.db.EntryFilter
 import com.ryang.journal.data.db.EntryTagEntity
+import com.ryang.journal.data.db.HabitEntity
+import com.ryang.journal.data.db.HabitRecordEntity
+import com.ryang.journal.data.db.HabitType
 import com.ryang.journal.data.db.JournalEntity
 import com.ryang.journal.data.db.TemplateEntity
 import com.ryang.journal.data.media.MediaFiles
@@ -53,7 +63,8 @@ class DataManager(
     private val db: AppDatabase,
     private val repo: JournalRepository,
     private val settings: SettingsRepository,
-    private val appVersion: String,
+    private val habits: HabitRepository? = null,
+    private val appVersion: String = "",
 ) {
     private val media: MediaFiles get() = repo.media
 
@@ -82,6 +93,14 @@ class DataManager(
                 db.journalDao().all().map { JournalDto(it.id, it.name, it.color, it.sortOrder, it.createdAt) }))
             put(Archive.TEMPLATES, Archive.json.encodeToString(ListSerializer(TemplateDto.serializer()),
                 db.templateDao().all().map { TemplateDto(it.id, it.name, it.title, it.body, it.tags, it.sortOrder) }))
+            put(Archive.HABITS, Archive.json.encodeToString(ListSerializer(HabitDto.serializer()),
+                db.habitDao().all().map {
+                    HabitDto(it.id, it.name, it.description, it.color, it.icon, it.type, it.targetValue, it.unit, it.frequencyType, it.daysOfWeek, it.targetDaysPerWeek, it.reminderTime, it.archived, it.sortOrder, it.createdAt)
+                }))
+            put(Archive.HABIT_RECORDS, Archive.json.encodeToString(ListSerializer(HabitRecordDto.serializer()),
+                db.habitDao().allRecords().map {
+                    HabitRecordDto(it.habitId, it.dayEpoch, it.value, it.completed, it.notes, it.updatedAt)
+                }))
             put(Archive.SETTINGS, Archive.json.encodeToString(MapSerializer(String.serializer(), String.serializer()), settings.snapshot()))
 
             if (includeMedia) {
@@ -193,7 +212,7 @@ class DataManager(
 
     /**
      * Imports whatever the file is: a Journal backup (zip, optionally encrypted), a Day One export (json or zip),
-     * a zip of Markdown / text notes, or a single note. [passphrase] opens an encrypted backup.
+     * a Diarium export (.diary), a zip of Markdown / text notes, or a single note. [passphrase] opens an encrypted backup.
      */
     suspend fun importAny(open: () -> InputStream, mode: ImportMode, nameHint: String = "", passphrase: String? = null, defaultJournalId: String? = null): ImportReport =
         withContext(Dispatchers.IO) {
@@ -217,7 +236,8 @@ class DataManager(
 
                 val isZip = readHead(source, 4).let { it.size == 4 && it[0] == 'P'.code.toByte() && it[1] == 'K'.code.toByte() }
                 val journalId = defaultJournalId ?: repo.ensureDefaults()
-                if (isZip) importZip(source, mode, journalId)
+                if (DiariumImport.isSqlite(readHead(source, 16))) importSqlite(source, journalId)
+                else if (isZip) importZip(source, mode, journalId)
                 else {
                     val text = source.readText(Charsets.UTF_8)
                     when {
@@ -288,6 +308,8 @@ class DataManager(
 
         val journals = readJson(Archive.JOURNALS, ListSerializer(JournalDto.serializer())).orEmpty()
         val templates = readJson(Archive.TEMPLATES, ListSerializer(TemplateDto.serializer())).orEmpty()
+        val habits = readJson(Archive.HABITS, ListSerializer(HabitDto.serializer())).orEmpty()
+        val habitRecords = readJson(Archive.HABIT_RECORDS, ListSerializer(HabitRecordDto.serializer())).orEmpty()
         val savedSettings = readJson(Archive.SETTINGS, MapSerializer(String.serializer(), String.serializer())).orEmpty()
         val hadEntries = db.entryDao().allIds().isNotEmpty()
 
@@ -297,6 +319,8 @@ class DataManager(
                 db.journalDao().deleteAll() // entries, tags and attachments go with it (foreign keys)
                 db.entryDao().deleteAll()
                 db.templateDao().deleteAll()
+                db.habitDao().deleteAll()
+                db.habitDao().deleteAllRecords()
             }
             val haveJournals = db.journalDao().all().map { it.id }.toMutableSet()
             for (j in journals) {
@@ -306,6 +330,29 @@ class DataManager(
             }
             val haveTemplates = db.templateDao().all().map { it.id }.toSet()
             for (t in templates) if (t.id !in haveTemplates) db.templateDao().upsert(TemplateEntity(t.id, t.name, t.title, t.body, t.tags, t.sortOrder))
+
+            val haveHabits = db.habitDao().all().map { it.id }.toSet()
+            for (h in habits) {
+                if (h.id !in haveHabits || mode == ImportMode.REPLACE) {
+                    db.habitDao().upsert(
+                        HabitEntity(
+                            id = h.id, name = h.name, description = h.description, color = h.color, icon = h.icon,
+                            type = h.type, targetValue = h.targetValue, unit = h.unit, frequencyType = h.frequencyType,
+                            daysOfWeek = h.daysOfWeek, targetDaysPerWeek = h.targetDaysPerWeek, reminderTime = h.reminderTime,
+                            archived = h.archived, sortOrder = h.sortOrder, createdAt = h.createdAt,
+                        )
+                    )
+                }
+            }
+            for (r in habitRecords) {
+                db.habitDao().upsertRecord(
+                    HabitRecordEntity(
+                        habitId = r.habitId, dayEpoch = r.dayEpoch, value = r.value, completed = r.completed,
+                        notes = r.notes, updatedAt = r.updatedAt,
+                    )
+                )
+            }
+
 
             var fallback = haveJournals.firstOrNull()
             val existing = db.entryDao().idsWithUpdated().associate { it.id to it.updatedAt }
@@ -333,7 +380,8 @@ class DataManager(
         }
         if (mode == ImportMode.REPLACE) media.sweep(db.attachmentDao().allFileNames().toSet(), olderThanMs = 0)
         if (mode == ImportMode.REPLACE || !hadEntries) settings.restoreSnapshot(savedSettings)
-        return ImportReport(added, updated, skipped, copied.size, warnings)
+        if (habits.isNotEmpty()) this.habits?.onChanged?.invoke()
+        return ImportReport(added, updated, skipped, copied.size, warnings, templates = templates.size, habits = habits.size, habitRecords = habitRecords.size)
     }
 
     private suspend fun writeEntryDto(dto: EntryDto, withAttachments: Boolean, copied: Set<String>) {
@@ -396,6 +444,314 @@ class DataManager(
             added++
         }
         return ImportReport(added = added, skipped = skipped, media = mediaCount)
+    }
+
+    // ---- Diarium ----------------------------------------------------------------------------------------
+
+    /** Reads a Diarium ".diary" file (a SQLite database) into the default journal, with its tags, people, photos and templates. */
+    private suspend fun importDiarium(file: File, journalId: String): ImportReport {
+        val src = try {
+            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY)
+        } catch (e: SQLiteException) {
+            throw ImportException("Couldn't read that file. It is a database, but not one Diarium wrote.")
+        }
+        try {
+            fun hasTable(name: String) = src.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", arrayOf(name)).use { it.moveToFirst() }
+            if (!hasTable("Entries")) throw ImportException("That database isn't a Diarium export (it has no entries).")
+
+            // tags and people share one table; both become tags here
+            val tagNames = HashMap<Long, String>()
+            if (hasTable("Tags")) src.rawQuery("SELECT DiaryTagId, Value FROM Tags", null).use { c ->
+                while (c.moveToNext()) tagNames[c.getLong(0)] = DiariumImport.tag(c.getString(1).orEmpty())
+            }
+            val tagsOf = HashMap<Long, MutableList<String>>()
+            if (hasTable("EntryTags")) src.rawQuery("SELECT DiaryEntryId, DiaryTagId FROM EntryTags ORDER BY rowid", null).use { c ->
+                while (c.moveToNext()) {
+                    val name = tagNames[c.getLong(1)]?.takeIf { it.isNotEmpty() } ?: continue
+                    tagsOf.getOrPut(c.getLong(0)) { ArrayList() }.add(name)
+                }
+            }
+            val ticksList = ArrayList<Long>()
+            src.rawQuery("SELECT DiaryEntryId FROM Entries ORDER BY DiaryEntryId", null).use { c -> while (c.moveToNext()) ticksList.add(c.getLong(0)) }
+            val hasMedia = hasTable("Media")
+
+            val zone = ZoneId.systemDefault()
+            val existing = db.entryDao().allIds().toHashSet()
+            var added = 0; var skipped = 0; var mediaCount = 0; var empty = 0; var unsupported = 0; var failed = 0
+            for (ticks in ticksList) {
+                val id = DiariumImport.entryId(ticks)
+                if (id in existing) { skipped++; continue }
+                try {
+                    var title = ""; var html = ""; var rating = 0; var lat = 0.0; var lon = 0.0
+                    src.rawQuery("SELECT Heading, Text, Rating, Latitude, Longitude FROM Entries WHERE DiaryEntryId=?", arrayOf(ticks.toString())).use { c ->
+                        if (c.moveToFirst()) { title = c.getString(0).orEmpty(); html = c.getString(1).orEmpty(); rating = c.getInt(2); lat = c.getDouble(3); lon = c.getDouble(4) }
+                    }
+                    val body = DiariumImport.body(html)
+                    val rows = ArrayList<Pair<String, String>>() // media id to file ending, in the order shown in Diarium
+                    if (hasMedia) src.rawQuery("SELECT DiaryMediaId, FileEnding FROM Media WHERE DiaryEntryId=? ORDER BY \"Index\"", arrayOf(ticks.toString())).use { c ->
+                        while (c.moveToNext()) rows.add(c.getString(0) to c.getString(1).orEmpty())
+                    }
+                    if (title.isBlank() && body.isBlank() && rows.isEmpty()) { empty++; continue }
+
+                    val created = DiariumImport.createdAt(ticks, zone)
+                    val atts = ArrayList<AttachmentEntity>()
+                    for ((mediaId, ending) in rows) {
+                        val kind = DiariumImport.mediaKind(ending)
+                        if (kind == DiariumMediaKind.OTHER) { unsupported++; continue }
+                        val blob = src.rawQuery("SELECT Data FROM Media WHERE DiaryMediaId=?", arrayOf(mediaId)).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getBlob(0) else null } ?: continue
+                        if (kind == DiariumMediaKind.PHOTO) {
+                            val temp = File.createTempFile("diarium", ".img", context.cacheDir)
+                            try {
+                                temp.writeBytes(blob)
+                                val m = media.importPhoto(Uri.fromFile(temp)) ?: continue
+                                atts.add(AttachmentEntity(UUID.randomUUID().toString(), id, AttachmentKind.PHOTO, m.fileName, m.mime, m.sizeBytes, 0, m.width, m.height, "", atts.size, created))
+                            } finally { temp.delete() }
+                        } else {
+                            val name = "${UUID.randomUUID()}.${ending.removePrefix(".").lowercase().filter { it.isLetterOrDigit() }.take(5).ifEmpty { "m4a" }}"
+                            media.copyIn(name, blob.inputStream())
+                            atts.add(AttachmentEntity(UUID.randomUUID().toString(), id, AttachmentKind.AUDIO, name, "audio/*", media.file(name).length(), 0, 0, 0, "", atts.size, created))
+                        }
+                        mediaCount++
+                    }
+                    val located = DiariumImport.hasLocation(lat, lon)
+                    repo.save(
+                        com.ryang.journal.data.EntryDraft(
+                            id = id, journalId = journalId, title = title.trim(), body = body, createdAt = created, zoneId = zone.id,
+                            mood = DiariumImport.mood(rating), starred = false, placeName = "", latitude = if (located) lat else null,
+                            longitude = if (located) lon else null, weather = "", tags = tagsOf[ticks].orEmpty().distinct(), attachments = atts,
+                        ),
+                        now = created,
+                    )
+                    added++
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failed++
+                }
+            }
+
+            // Diarium's own templates, next to the built-in ones
+            var templates = 0
+            if (hasTable("Templates")) {
+                val rows = ArrayList<EntryTemplate>()
+                src.rawQuery("SELECT TemplateId, Name, Heading, Text, Tags FROM Templates ORDER BY TemplateId", null).use { c ->
+                    while (c.moveToNext()) rows.add(EntryTemplate(
+                        DiariumImport.templateId(c.getLong(0)), c.getString(1).orEmpty(), c.getString(2).orEmpty(),
+                        DiariumImport.body(c.getString(3).orEmpty()), TagNames.parse(c.getString(4).orEmpty()),
+                    ))
+                }
+                val have = db.templateDao().all().map { it.id }.toHashSet()
+                for (t in rows) if (t.id !in have) { repo.saveTemplate(t); templates++ }
+            }
+
+            if (ticksList.isEmpty() && templates == 0) throw ImportException("No entries were found in that Diarium file.")
+            val warnings = buildList {
+                if (empty > 0) add("${if (empty == 1) "1 empty entry was" else "$empty empty entries were"} left out.")
+                if (unsupported > 0) add("${if (unsupported == 1) "1 attachment" else "$unsupported attachments"} of a type this app can't show ${if (unsupported == 1) "was" else "were"} left out.")
+                if (failed > 0) add("${if (failed == 1) "1 entry" else "$failed entries"} couldn't be read. Importing the file again will try them again.")
+            }
+            return ImportReport(added = added, skipped = skipped, media = mediaCount, warnings = warnings, templates = templates)
+        } catch (e: SQLiteException) {
+            throw ImportException("That file doesn't look like a Diarium export (${e.message?.take(80) ?: "unreadable"}).")
+        } finally {
+            src.close()
+        }
+    }
+
+    private suspend fun importSqlite(file: File, journalId: String): ImportReport {
+        val isLoop = try {
+            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                fun hasTable(name: String) = db.rawQuery(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                    arrayOf(name)
+                ).use { it.moveToFirst() }
+                hasTable("Habits") && hasTable("Repetitions")
+            }
+        } catch (e: Exception) {
+            false
+        }
+        return if (isLoop) {
+            importLoopHabits(file)
+        } else {
+            importDiarium(file, journalId)
+        }
+    }
+
+    // ---- Loop Habit Tracker -------------------------------------------------------------------------
+
+    /** Reads a Loop Habit Tracker SQLite backup (.db) into habits and habit records. */
+    suspend fun importLoopHabits(file: File): ImportReport = withContext(Dispatchers.IO) {
+        val src = try {
+            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY)
+        } catch (e: SQLiteException) {
+            throw ImportException("Couldn't open that database file: ${e.message?.take(80) ?: "unreadable"}")
+        }
+        try {
+            fun hasTable(name: String) = src.rawQuery(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                arrayOf(name)
+            ).use { it.moveToFirst() }
+
+            if (!hasTable("Habits") || !hasTable("Repetitions")) {
+                throw ImportException("That database isn't a Loop Habit Tracker backup (missing Habits or Repetitions table).")
+            }
+
+            data class RawHabit(
+                val id: Long,
+                val name: String,
+                val description: String,
+                val color: Int,
+                val freqNum: Int,
+                val freqDen: Int,
+                val reminderHour: Int?,
+                val reminderMin: Int?,
+                val reminderDays: Int,
+                val type: Int,
+                val targetValue: Double,
+                val unit: String,
+                val position: Int,
+                val archived: Boolean,
+                val uuid: String?,
+                val question: String,
+            )
+
+            val habitsList = ArrayList<RawHabit>()
+            src.rawQuery(
+                """
+                SELECT id, name, coalesce(description, ''), color, freq_num, freq_den,
+                       reminder_hour, reminder_min, reminder_days, type, target_value,
+                       coalesce(unit, ''), position, archived, uuid, coalesce(question, '')
+                FROM Habits ORDER BY position, id
+                """.trimIndent(),
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    habitsList.add(
+                        RawHabit(
+                            id = c.getLong(0),
+                            name = c.getString(1).orEmpty(),
+                            description = c.getString(2).orEmpty(),
+                            color = c.getInt(3),
+                            freqNum = c.getInt(4),
+                            freqDen = c.getInt(5),
+                            reminderHour = if (c.isNull(6)) null else c.getInt(6),
+                            reminderMin = if (c.isNull(7)) null else c.getInt(7),
+                            reminderDays = c.getInt(8),
+                            type = c.getInt(9),
+                            targetValue = c.getDouble(10),
+                            unit = c.getString(11).orEmpty(),
+                            position = c.getInt(12),
+                            archived = c.getInt(13) == 1,
+                            uuid = if (c.isNull(14)) null else c.getString(14),
+                            question = c.getString(15).orEmpty(),
+                        )
+                    )
+                }
+            }
+
+            if (habitsList.isEmpty()) {
+                throw ImportException("No habits were found in that Loop Habit Tracker backup.")
+            }
+
+            val existingHabits = db.habitDao().all().associateBy { it.id }
+            var addedHabits = 0
+            var updatedHabits = 0
+            var recordsImported = 0
+
+            for (h in habitsList) {
+                val habitId = LoopHabitsImport.habitId(h.uuid, h.id)
+                val freq = LoopHabitsImport.frequencyConfig(h.freqNum, h.freqDen, h.reminderDays)
+                val habitType = LoopHabitsImport.habitType(h.type)
+                val targetVal = if (habitType == HabitType.NUMERIC) {
+                    if (h.targetValue > 0.0) h.targetValue else 1.0
+                } else 1.0
+                val unitStr = if (habitType == HabitType.NUMERIC) h.unit.trim() else ""
+                val desc = h.description.ifBlank { h.question }.trim()
+                val icon = LoopHabitsImport.chooseIcon(h.name)
+                val color = LoopHabitsImport.chooseColor(h.color)
+                val reminderTime = LoopHabitsImport.reminderTime(h.reminderHour, h.reminderMin)
+
+                // Find earliest repetition timestamp to give an accurate createdAt
+                val earliestTimestamp = src.rawQuery(
+                    "SELECT MIN(timestamp) FROM Repetitions WHERE habit = ? AND timestamp > 0",
+                    arrayOf(h.id.toString())
+                ).use { c ->
+                    if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else System.currentTimeMillis()
+                }
+
+                val existing = existingHabits[habitId]
+                val entity = HabitEntity(
+                    id = habitId,
+                    name = h.name.trim(),
+                    description = desc,
+                    color = color,
+                    icon = existing?.icon ?: icon,
+                    type = habitType,
+                    targetValue = targetVal,
+                    unit = unitStr,
+                    frequencyType = freq.frequencyType,
+                    daysOfWeek = freq.daysOfWeek,
+                    targetDaysPerWeek = freq.targetDaysPerWeek,
+                    reminderTime = reminderTime,
+                    archived = h.archived,
+                    sortOrder = h.position,
+                    createdAt = earliestTimestamp,
+                )
+
+                db.habitDao().upsert(entity)
+                if (existing == null) addedHabits++ else updatedHabits++
+
+                // Repetitions for this habit
+                val records = ArrayList<HabitRecordEntity>()
+                src.rawQuery(
+                    "SELECT timestamp, value, coalesce(notes, '') FROM Repetitions WHERE habit = ? ORDER BY timestamp",
+                    arrayOf(h.id.toString())
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val ts = c.getLong(0)
+                        val rawVal = c.getInt(1)
+                        val notes = c.getString(2).orEmpty().trim()
+                        val dayEpoch = LoopHabitsImport.dayEpoch(ts)
+
+                        val (value, completed) = if (habitType == HabitType.YES_NO) {
+                            if (rawVal == 2) 1.0 to true else 0.0 to false
+                        } else {
+                            val realVal = rawVal / 1000.0
+                            val comp = realVal >= targetVal
+                            realVal to comp
+                        }
+
+                        // Skip completely empty non-done entries without notes
+                        if (!completed && value == 0.0 && notes.isEmpty()) continue
+
+                        records.add(
+                            HabitRecordEntity(
+                                habitId = habitId,
+                                dayEpoch = dayEpoch,
+                                value = value,
+                                completed = completed,
+                                notes = notes,
+                                updatedAt = ts,
+                            )
+                        )
+                    }
+                }
+
+                for (chunk in records.chunked(250)) {
+                    db.habitDao().upsertRecords(chunk)
+                }
+                recordsImported += records.size
+            }
+
+            habits?.onChanged?.invoke() ?: repo.onChanged?.invoke()
+            ImportReport(
+                habits = addedHabits,
+                updated = updatedHabits,
+                habitRecords = recordsImported,
+            )
+        } finally {
+            src.close()
+        }
     }
 
     private suspend fun findOrCreateJournal(name: String, fallbackId: String): String {
