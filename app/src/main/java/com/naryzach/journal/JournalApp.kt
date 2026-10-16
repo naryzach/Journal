@@ -36,6 +36,7 @@ data class SharedContent(val text: String, val subject: String, val photos: List
 sealed interface Incoming {
     data object NewEntry : Incoming
     data class Share(val content: SharedContent) : Incoming
+    data class OpenHabit(val habitId: String? = null) : Incoming
 }
 
 /** Hand-rolled dependency container: one instance of everything, created with the process. */
@@ -55,6 +56,7 @@ class AppContainer(context: Context) {
     val backups = BackupManager(context, repo, dataManager, settings, secrets)
     val lock = LockManager(context, settings, secrets)
     val reminders = ReminderScheduler(context)
+    val habitReminders = com.naryzach.journal.notify.HabitReminderScheduler(context, habits)
     val places = PlaceFinder(context)
     val weather = WeatherClient()
     val pdf = PdfExporter(media)
@@ -76,7 +78,13 @@ class JournalApp : Application() {
         container = AppContainer(this)
         val c = container
         c.repo.onChanged = { c.backups.onDataChanged() }
-        c.habits.onChanged = { c.backups.onDataChanged() }
+        c.habits.onChanged = {
+            c.backups.onDataChanged()
+            c.appScope.launch { c.habitReminders.rescheduleAll() }
+        }
+        c.habits.onHabitCompleted = { habitId ->
+            c.habitReminders.dismissNotification(habitId)
+        }
 
         c.appScope.launch {
             c.repo.ensureDefaults()
@@ -84,6 +92,7 @@ class JournalApp : Application() {
             c.repo.sweepOrphanMedia()
             val s = c.settings.current()
             c.reminders.apply(s)
+            c.habitReminders.rescheduleAll()
         }
         // keep the backup schedule and the reminder in step with their settings
         c.settings.backup.distinctUntilChanged { a, b -> a.auto == b.auto && a.wifiOnly == b.wifiOnly && a.anyActive == b.anyActive }

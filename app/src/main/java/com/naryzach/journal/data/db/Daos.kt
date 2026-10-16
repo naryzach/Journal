@@ -239,6 +239,9 @@ interface HabitDao {
     @Query("SELECT * FROM habits ORDER BY sortOrder, createdAt")
     suspend fun all(): List<HabitEntity>
 
+    @Query("SELECT * FROM habits WHERE archived = 0 ORDER BY sortOrder, createdAt")
+    suspend fun activeHabits(): List<HabitEntity>
+
     @Upsert
     suspend fun upsert(habit: HabitEntity)
 

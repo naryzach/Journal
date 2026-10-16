@@ -98,11 +98,19 @@ fun AppNav() {
     val showBar = Tab.entries.any { it.route == route }
     val incoming by c.incoming.collectAsStateWithLifecycle()
 
-    // a shortcut, a reminder tap, or something shared from another app opens the editor
+    // a shortcut, a reminder tap, or something shared from another app opens the editor or habits
     LaunchedEffect(incoming) {
         when (incoming) {
             Incoming.NewEntry -> { c.incoming.value = null; nav.newEntry() }
             is Incoming.Share -> nav.newEntry(shared = true) // the editor takes the shared content and clears it
+            is Incoming.OpenHabit -> {
+                c.incoming.value = null
+                nav.navigate(Tab.HABITS.route) {
+                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
             null -> {}
         }
     }

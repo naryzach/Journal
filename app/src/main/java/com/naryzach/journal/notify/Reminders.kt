@@ -104,7 +104,20 @@ class ReminderReceiver : BroadcastReceiver() {
     }
 }
 
-/** Exists so the system starts the app after a reboot / update / time-zone change: JournalApp then re-arms the reminder. */
+/** Re-arms both writing prompts and habit reminders after a reboot, app update, or clock change. */
 class BootReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {}
+    override fun onReceive(context: Context, intent: Intent) {
+        val app = context.applicationContext as? JournalApp ?: return
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.Default).launch {
+            try {
+                val s = app.container.settings.current()
+                app.container.reminders.apply(s)
+                app.container.habitReminders.rescheduleAll()
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
 }
+

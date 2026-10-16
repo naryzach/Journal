@@ -28,10 +28,13 @@ class HabitRepository(private val db: AppDatabase) {
     private val dao = db.habitDao()
 
     var onChanged: (() -> Unit)? = null
+    var onHabitCompleted: ((String) -> Unit)? = null
     private fun changed() { onChanged?.invoke() }
 
     val activeHabits: Flow<List<HabitEntity>> = dao.observeActive()
     val allHabits: Flow<List<HabitEntity>> = dao.observeAll()
+
+    suspend fun getActiveHabits(): List<HabitEntity> = dao.activeHabits()
 
     fun observeHabit(id: String): Flow<HabitEntity?> = kotlinx.coroutines.flow.flow {
         allHabits.collect { list -> emit(list.firstOrNull { it.id == id }) }
@@ -97,6 +100,7 @@ class HabitRepository(private val db: AppDatabase) {
                     updatedAt = System.currentTimeMillis(),
                 )
             )
+            onHabitCompleted?.invoke(habit.id)
         }
         changed()
     }
@@ -119,6 +123,7 @@ class HabitRepository(private val db: AppDatabase) {
                     updatedAt = System.currentTimeMillis(),
                 )
             )
+            if (completed) onHabitCompleted?.invoke(habit.id)
         }
         changed()
     }
@@ -139,6 +144,7 @@ class HabitRepository(private val db: AppDatabase) {
                     updatedAt = System.currentTimeMillis(),
                 )
             )
+            if (completed) onHabitCompleted?.invoke(habitId)
         }
         changed()
     }
@@ -151,11 +157,13 @@ class HabitRepository(private val db: AppDatabase) {
     suspend fun archiveHabit(habitId: String, archived: Boolean) {
         val habit = dao.get(habitId) ?: return
         dao.upsert(habit.copy(archived = archived))
+        if (archived) onHabitCompleted?.invoke(habitId)
         changed()
     }
 
     suspend fun deleteHabit(habitId: String) {
         dao.delete(habitId)
+        onHabitCompleted?.invoke(habitId)
         changed()
     }
 

@@ -1,5 +1,12 @@
 package com.naryzach.journal.ui.habits
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -52,10 +59,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.naryzach.journal.data.HabitRepository
 import com.naryzach.journal.data.db.FrequencyType
 import com.naryzach.journal.data.db.HabitEntity
@@ -90,6 +100,11 @@ fun HabitEditorSheet(
     var reminderEnabled by remember { mutableStateOf(habit?.reminderTime != null) }
     var reminderTime by remember { mutableStateOf(habit?.reminderTime ?: "09:00") }
     var showTimePicker by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {}
 
     val daysLetters = listOf("M", "T", "W", "T", "F", "S", "S")
 
@@ -380,37 +395,69 @@ fun HabitEditorSheet(
                     AppCard(
                         color = MaterialTheme.colorScheme.surfaceContainer,
                     ) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Icons.Filled.AccessTime, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Column {
-                                    Text("Daily reminder")
-                                    if (reminderEnabled) {
-                                        Text(
-                                            "At $reminderTime",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.clickable { showTimePicker = true },
-                                        )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Filled.AccessTime, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Column {
+                                        Text("Daily reminder")
+                                        if (reminderEnabled) {
+                                            Text(
+                                                "At $reminderTime",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.clickable { showTimePicker = true },
+                                            )
+                                        }
                                     }
                                 }
+                                Switch(
+                                    checked = reminderEnabled,
+                                    onCheckedChange = {
+                                        reminderEnabled = it
+                                        if (it) {
+                                            if (reminderTime.isEmpty()) reminderTime = "09:00"
+                                            if (Build.VERSION.SDK_INT >= 33 &&
+                                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                            ) {
+                                                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            }
+                                        }
+                                    },
+                                )
                             }
-                            Switch(
-                                checked = reminderEnabled,
-                                onCheckedChange = {
-                                    reminderEnabled = it
-                                    if (it && reminderTime.isEmpty()) reminderTime = "09:00"
-                                },
+                            val notifBlocked = reminderEnabled && (
+                                if (Build.VERSION.SDK_INT >= 33) {
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                } else {
+                                    !NotificationManagerCompat.from(context).areNotificationsEnabled()
+                                }
                             )
+                            if (notifBlocked) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "Notifications are blocked in system settings. Tap to allow.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.clickable {
+                                        if (Build.VERSION.SDK_INT >= 33) {
+                                            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                            }
+                                            context.startActivity(intent)
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
                 }

@@ -79,6 +79,7 @@ class MainActivity : FragmentActivity() {
         intent ?: return
         when (intent.action) {
             ACTION_NEW_ENTRY -> container.incoming.value = Incoming.NewEntry
+            ACTION_OPEN_HABITS -> container.incoming.value = Incoming.OpenHabit(intent.getStringExtra(EXTRA_HABIT_ID))
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> receiveShare(intent)
         }
     }
@@ -104,5 +105,7 @@ class MainActivity : FragmentActivity() {
 
     companion object {
         const val ACTION_NEW_ENTRY = "com.naryzach.journal.NEW_ENTRY"
+        const val ACTION_OPEN_HABITS = "com.naryzach.journal.OPEN_HABITS"
+        const val EXTRA_HABIT_ID = "habit_id"
     }
 }
