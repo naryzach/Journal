@@ -60,8 +60,8 @@ fun MoreScreen(nav: (String) -> Unit) {
             Item(Icons.AutoMirrored.Filled.Label, "Tags", "${tags.size} in use") { nav("settings/tags") }
             Item(Icons.AutoMirrored.Filled.NoteAdd, "Templates", "Daily reflection, gratitude, weekly review and your own") { nav("settings/templates") }
             Item(
-                Icons.Filled.Alarm, "Reminder",
-                if (s.reminderEnabled) "Daily at ${LocalTime.of(s.reminderHour, s.reminderMinute).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))}" else "Off",
+                Icons.Filled.Alarm, "Reminders",
+                if (s.reminderEnabled) "Writing at ${LocalTime.of(s.reminderHour, s.reminderMinute).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))}, plus habits" else "Writing & habits",
             ) { nav("settings/reminder") }
 
             Group("Protect")

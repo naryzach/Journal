@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -182,35 +183,56 @@ fun HabitDetailSheet(
                         maxLines = 1,
                         softWrap = false,
                     )
-                    if (habit.reminderTime != null) {
-                        Spacer(Modifier.height(4.dp))
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(Icons.Filled.AccessTime, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                                Text(
-                                    "Reminder: ${habit.reminderTime}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            val context = LocalContext.current
-                            TextButton(
-                                onClick = {
-                                    val app = context.applicationContext as? JournalApp
-                                    app?.container?.habitReminders?.postNotification(habit)
-                                },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            ) {
-                                Text("Test alert", style = MaterialTheme.typography.labelSmall)
-                            }
+                }
+            }
+
+            // Reminder & Test Alert Card
+            AppCard(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.AccessTime,
+                            null,
+                            tint = if (habit.reminderTime != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Column {
+                            Text(
+                                text = if (habit.reminderTime != null) "Daily reminder at ${habit.reminderTime}" else "No reminder scheduled",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (habit.reminderTime != null) "Alarm is primed & scheduled" else "Tap 'Edit' below to add a reminder",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
+                    }
+                    val context = LocalContext.current
+                    var sentToast by remember { mutableStateOf(false) }
+                    Button(
+                        onClick = {
+                            val app = context.applicationContext as? JournalApp
+                            app?.container?.habitReminders?.postNotification(habit)
+                            sentToast = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(if (sentToast) "Sent!" else "Test alert", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }

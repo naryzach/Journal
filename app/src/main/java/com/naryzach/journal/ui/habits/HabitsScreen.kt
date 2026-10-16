@@ -149,25 +149,6 @@ class HabitsViewModel(private val c: AppContainer) : ViewModel() {
     var notice by mutableStateOf<String?>(null)
     var isBusy by mutableStateOf(false)
 
-    fun importLoopFile(uri: Uri) {
-        viewModelScope.launch {
-            isBusy = true
-            notice = try {
-                val report = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    c.dataManager.importAny(
-                        open = { c.appContext.contentResolver.openInputStream(uri) ?: throw com.naryzach.journal.data.io.ImportException("Couldn't open file") },
-                        mode = com.naryzach.journal.data.io.ImportMode.MERGE,
-                        nameHint = "habits.db",
-                    )
-                }
-                report.summary
-            } catch (e: Exception) {
-                "Couldn't import: ${e.message ?: e.javaClass.simpleName}"
-            }
-            isBusy = false
-        }
-    }
-
     val inspectingHabitId = MutableStateFlow<String?>(null)
 
     val inspectingRecords: StateFlow<List<HabitRecordEntity>> = inspectingHabitId
@@ -208,15 +189,10 @@ fun HabitsScreen() {
 
     var editingHabit by remember { mutableStateOf<HabitEntity?>(null) }
     var showCreateSheet by remember { mutableStateOf(false) }
-    var menuExpanded by remember { mutableStateOf(false) }
 
     val inspectingHabitId by vm.inspectingHabitId.collectAsStateWithLifecycle()
     val inspectingRecords by vm.inspectingRecords.collectAsStateWithLifecycle()
     val inspectingProgress = habits.firstOrNull { it.habit.id == inspectingHabitId }
-
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.importLoopFile(uri)
-    }
 
     val context = LocalContext.current
     var hasNotifPermission by remember {
@@ -251,22 +227,6 @@ fun HabitsScreen() {
                     }
                     IconButton(onClick = { showCreateSheet = true }) {
                         Icon(Icons.Filled.Add, "Add habit")
-                    }
-                    IconButton(onClick = { menuExpanded = true }) {
-                        Icon(Icons.Filled.MoreVert, "More options")
-                    }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Import habits (.db)") },
-                            leadingIcon = { Icon(Icons.Filled.Upload, null) },
-                            onClick = {
-                                menuExpanded = false
-                                filePicker.launch(arrayOf("*/*"))
-                            },
-                        )
                     }
                 },
             )
@@ -416,11 +376,6 @@ fun HabitsScreen() {
                             Icon(Icons.Filled.Add, null)
                             Spacer(Modifier.width(8.dp))
                             Text("Create your first habit", maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
-                            Icon(Icons.Filled.Upload, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Import from Loop (.db)", maxLines = 1, softWrap = false)
                         }
                     }
                 }

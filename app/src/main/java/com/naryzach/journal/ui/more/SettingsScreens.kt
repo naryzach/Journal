@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -187,8 +188,9 @@ fun ReminderScreen(onBack: () -> Unit) {
         } else update { it.copy(reminderEnabled = true) }
     }
 
-    Page("Reminder", onBack) {
+    Page("Reminders", onBack) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            SectionTitle("Writing reminder")
             SwitchRow("Remind me to write", s.reminderEnabled, "A quiet notification with a writing prompt. It never shows what's in your journal.") { on ->
                 notice = null
                 if (on) enable() else update { it.copy(reminderEnabled = false) }
@@ -209,6 +211,79 @@ fun ReminderScreen(onBack: () -> Unit) {
                     "Android may deliver reminders a few minutes late when the phone is idle to save battery.",
                     Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+
+            Spacer(Modifier.height(16.dp))
+            SectionTitle("Habit reminders")
+
+            val habits by c.habits.activeHabits.collectAsStateWithLifecycle(initialValue = emptyList())
+            val habitsWithReminders = remember(habits) { habits.filter { it.reminderTime != null } }
+            var habitNotice by remember { mutableStateOf<String?>(null) }
+
+            AppCard(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (habitsWithReminders.isNotEmpty()) "${habitsWithReminders.size} habits scheduled with daily reminders"
+                        else "No habit reminders scheduled",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (habitsWithReminders.isNotEmpty()) {
+                        Text(
+                            habitsWithReminders.joinToString(", ") { "${it.icon} ${it.name} (${it.reminderTime})" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text(
+                            "You can set reminder times when creating or editing individual habits.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                com.naryzach.journal.notify.HabitReminderScheduler.ensureChannel(context)
+                                if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                    permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                                scope.launch {
+                                    c.habitReminders.rescheduleAll()
+                                    habitNotice = "All ${habitsWithReminders.size} habit reminders primed & synced with system alarms!"
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text("Prime all reminders", style = MaterialTheme.typography.labelMedium)
+                        }
+                        if (habitsWithReminders.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = {
+                                    com.naryzach.journal.notify.HabitReminderScheduler.ensureChannel(context)
+                                    if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                        permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    c.habitReminders.postNotification(habitsWithReminders.first())
+                                    habitNotice = "Test alert sent for '${habitsWithReminders.first().name}'!"
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Text("Test alert", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                    habitNotice?.let { msg ->
+                        Text(msg, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                    }
+                }
             }
         }
     }
