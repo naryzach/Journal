@@ -37,7 +37,7 @@
             </intent-filter>
             <!-- the "New entry" launcher shortcut and the reminder notification -->
             <intent-filter>
-                <action android:name="com.ryang.journal.NEW_ENTRY" />
+                <action android:name="com.naryzach.journal.NEW_ENTRY" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <!-- "Share to Journal" from any app -->

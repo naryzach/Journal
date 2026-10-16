@@ -7,8 +7,8 @@
         android:shortcutShortLabel="@string/shortcut_new_entry"
         android:shortcutLongLabel="@string/shortcut_new_entry_long">
         <intent
-            android:action="com.ryang.journal.NEW_ENTRY"
+            android:action="com.naryzach.journal.NEW_ENTRY"
             android:targetPackage="${applicationId}"
-            android:targetClass="com.ryang.journal.MainActivity" />
+            android:targetClass="com.naryzach.journal.MainActivity" />
     </shortcut>
 </shortcuts>

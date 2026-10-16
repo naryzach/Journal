@@ -7,11 +7,11 @@ plugins {
 }
 
 android {
-    namespace = "com.ryang.journal"
+    namespace = "com.naryzach.journal"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.ryang.journal"
+        applicationId = "com.naryzach.journal"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
