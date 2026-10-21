@@ -14,8 +14,8 @@ android {
         applicationId = "com.naryzach.journal"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 4
+        versionName = "1.1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -30,7 +30,8 @@ android {
         release {
             // Sideload build: not debuggable (much faster Compose), signed with the local debug key.
             signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             resValue("string", "app_name", "Journal")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
