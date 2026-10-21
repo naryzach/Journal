@@ -83,6 +83,7 @@ import com.naryzach.journal.ui.components.Fmt
 import com.naryzach.journal.ui.components.MarkdownView
 import com.naryzach.journal.ui.components.MoodIcon
 import com.naryzach.journal.ui.components.PhotoThumb
+import com.naryzach.journal.ui.components.PersonChip
 import com.naryzach.journal.ui.components.TagChip
 import com.naryzach.journal.ui.components.appViewModel
 import com.naryzach.journal.ui.components.container
@@ -265,11 +266,7 @@ fun EntryScreen(
             }
             if (draft.people.isNotEmpty()) FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 draft.people.forEach { p ->
-                    AssistChip(
-                        onClick = { onOpenPerson?.invoke(p) },
-                        label = { Text(p) },
-                        leadingIcon = { Icon(Icons.Outlined.Person, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) },
-                    )
+                    PersonChip(p, onClick = { onOpenPerson?.invoke(p) })
                 }
             }
             if (draft.tags.isNotEmpty()) FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

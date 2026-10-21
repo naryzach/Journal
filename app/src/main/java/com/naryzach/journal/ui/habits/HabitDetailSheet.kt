@@ -188,7 +188,7 @@ fun HabitDetailSheet(
                 }
             }
 
-            // Reminder & Test Alert Card
+            // Reminder Card
             AppCard(
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.fillMaxWidth(),
@@ -197,47 +197,25 @@ fun HabitDetailSheet(
                     Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(
-                        Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.AccessTime,
-                            null,
-                            tint = if (habit.reminderTime != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(24.dp),
-                        )
-                        Column {
-                            Text(
-                                text = if (habit.reminderTime != null) "Daily reminder at ${habit.reminderTime}" else "No reminder scheduled",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = if (habit.reminderTime != null) "Alarm is primed & scheduled" else "Tap 'Edit' below to add a reminder",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    val context = LocalContext.current
-                    // true = shown, false = the phone isn't letting this app show notifications, null = not tried
-                    var testShown by remember { mutableStateOf<Boolean?>(null) }
-                    LaunchedEffect(testShown) { if (testShown != null) { delay(2500); testShown = null } }
-                    Button(
-                        onClick = {
-                            val app = context.applicationContext as? JournalApp
-                            testShown = app?.container?.habitReminders?.postNotification(habit) ?: false
-                        },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
+                    Icon(
+                        Icons.Filled.AccessTime,
+                        null,
+                        tint = if (habit.reminderTime != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Column {
                         Text(
-                            when (testShown) { true -> "Sent!"; false -> "Notifications off"; null -> "Test alert" },
-                            style = MaterialTheme.typography.labelSmall,
+                            text = if (habit.reminderTime != null) "Daily reminder at ${habit.reminderTime}" else "No reminder scheduled",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (habit.reminderTime != null) "Alarm is primed & scheduled" else "Tap 'Edit' below to add a reminder",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }

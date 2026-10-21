@@ -86,13 +86,35 @@ fun MoodPicker(value: Int, onChange: (Int) -> Unit, modifier: Modifier = Modifie
 fun TagChip(tag: String, modifier: Modifier = Modifier, selected: Boolean = false, onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
     val bg = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
     val fg = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val display = if (tag.startsWith("#") || tag.startsWith("+")) tag else "#$tag"
     Row(
         modifier.clip(RoundedCornerShape(50)).background(bg).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (selected) Icon(Icons.Filled.Check, null, Modifier.size(14.dp).padding(end = 2.dp), tint = fg)
-        Text("#$tag", style = MaterialTheme.typography.labelMedium, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (selected) Icon(Icons.Filled.Check, null, Modifier.size(14.dp), tint = fg)
+        Text(display, style = MaterialTheme.typography.labelMedium, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        trailing?.invoke()
+    }
+}
+
+@Composable
+fun PersonChip(person: String, modifier: Modifier = Modifier, selected: Boolean = false, onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
+    val bg = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+    val fg = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier.clip(RoundedCornerShape(50)).background(bg).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (selected) {
+            Icon(Icons.Filled.Check, null, Modifier.size(14.dp), tint = fg)
+        } else if (!person.startsWith("+")) {
+            Icon(Icons.Outlined.Person, null, Modifier.size(14.dp), tint = fg)
+        }
+        Text(person, style = MaterialTheme.typography.labelMedium, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
         trailing?.invoke()
     }
 }

@@ -56,7 +56,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.NoteAdd
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Star
@@ -122,6 +122,7 @@ import com.naryzach.journal.ui.components.Fmt
 import com.naryzach.journal.ui.components.MoodIcon
 import com.naryzach.journal.ui.components.MoodPicker
 import com.naryzach.journal.ui.components.PhotoThumb
+import com.naryzach.journal.ui.components.PersonChip
 import com.naryzach.journal.ui.components.TagChip
 import com.naryzach.journal.ui.components.TimePickerDialog
 import com.naryzach.journal.ui.components.appViewModel
@@ -247,7 +248,36 @@ fun EditorScreen(
         bottomBar = {
             Surface(Modifier.imePadding().navigationBarsPadding(), color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 2.dp) {
                 Column {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Line 1: Media & metadata tools (Photos, Audio, Mood, People, Tags, Location, Template, Prompt)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Tool(Icons.Filled.AddPhotoAlternate, "Add photos", ::pickPhotos)
+                        Tool(Icons.Filled.PhotoCamera, "Take a photo", ::takePhoto)
+                        Tool(Icons.Filled.Mic, "Record a voice note", ::record)
+                        Tool(Icons.Filled.EmojiEmotions, "Mood", { moodDialog = true })
+                        Tool(Icons.Outlined.Person, "People", { personDialog = true })
+                        Tool(Icons.AutoMirrored.Filled.Label, "Tags", { tagDialog = true })
+                        if (vm.locating) Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) }
+                        else Tool(Icons.Filled.MyLocation, "Add location", ::locate)
+                        Tool(Icons.AutoMirrored.Filled.NoteAdd, "Use a template", { templateSheet = true })
+                        Tool(Icons.Filled.Lightbulb, "Writing prompt", { promptDialog = true })
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                    // Line 2: Text formatting tools
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         Tool(Icons.Filled.FormatBold, "Bold", vm::bold)
                         Tool(Icons.Filled.FormatItalic, "Italic", vm::italic)
                         Tool(Icons.Filled.Title, "Heading", vm::heading)
@@ -256,17 +286,6 @@ fun EditorScreen(
                         Tool(Icons.Filled.Checklist, "Checklist", vm::checklist)
                         Tool(Icons.Filled.FormatQuote, "Quote", vm::quote)
                         Tool(Icons.Filled.Link, "Link", vm::link)
-                        Box(Modifier.padding(horizontal = 4.dp).size(width = 1.dp, height = 24.dp).background(MaterialTheme.colorScheme.outlineVariant))
-                        Tool(Icons.Filled.AddPhotoAlternate, "Add photos", ::pickPhotos)
-                        Tool(Icons.Filled.PhotoCamera, "Take a photo", ::takePhoto)
-                        Tool(Icons.Filled.Mic, "Record a voice note", ::record)
-                        Tool(Icons.Filled.EmojiEmotions, "Mood", { moodDialog = true })
-                        Tool(Icons.Outlined.Person, "People", { personDialog = true })
-                        Tool(Icons.AutoMirrored.Filled.Label, "Tags", { tagDialog = true })
-                        if (vm.locating) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
-                        else Tool(Icons.Filled.MyLocation, "Add location", ::locate)
-                        Tool(Icons.Filled.NoteAdd, "Use a template", { templateSheet = true })
-                        Tool(Icons.Filled.Lightbulb, "Writing prompt", { promptDialog = true })
                     }
                 }
             }
@@ -352,22 +371,13 @@ fun EditorScreen(
                 )
                 if (vm.weather.isNotBlank()) AssistChip({}, label = { Text(vm.weather) }, leadingIcon = { Icon(Icons.Filled.WbSunny, null, Modifier.size(18.dp)) })
                 vm.people.forEach { p ->
-                    AssistChip(
-                        onClick = { vm.removePerson(p) },
-                        label = { Text(p) },
-                        leadingIcon = { Icon(Icons.Outlined.Person, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) },
-                        trailingIcon = { Icon(Icons.Filled.Close, "Remove person", Modifier.size(14.dp)) },
-                    )
+                    PersonChip(p, onClick = { vm.removePerson(p) }, trailing = { Icon(Icons.Filled.Close, "Remove person", Modifier.padding(start = 2.dp).size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) })
                 }
-                AssistChip(
-                    onClick = { personDialog = true },
-                    label = { Text("add person") },
-                    leadingIcon = { Icon(Icons.Outlined.Person, null, Modifier.size(16.dp)) },
-                )
+                PersonChip("+ person", onClick = { personDialog = true })
                 vm.tags.forEach { t ->
-                    TagChip(t, onClick = { vm.removeTag(t) }, trailing = { Icon(Icons.Filled.Close, "Remove tag", Modifier.padding(start = 4.dp).size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) })
+                    TagChip(t, onClick = { vm.removeTag(t) }, trailing = { Icon(Icons.Filled.Close, "Remove tag", Modifier.padding(start = 2.dp).size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) })
                 }
-                TagChip("add tag", onClick = { tagDialog = true })
+                TagChip("+ tag", onClick = { tagDialog = true })
             }
             Text(
                 "${Fmt.count(vm.wordCount, "word")}", Modifier.padding(top = 14.dp, bottom = 32.dp),
@@ -411,7 +421,9 @@ fun EditorScreen(
 
 @Composable
 private fun Tool(icon: ImageVector, description: String, onClick: () -> Unit) {
-    IconButton(onClick) { Icon(icon, description, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+    IconButton(onClick, modifier = Modifier.size(40.dp)) {
+        Icon(icon, description, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -520,25 +532,12 @@ private fun PersonDialog(current: List<String>, all: List<String>, onAdd: (Strin
                     supportingText = { Text("Separate several with commas") },
                 )
                 if (current.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    current.forEach { p ->
-                        AssistChip(
-                            onClick = { onRemove(p) },
-                            label = { Text(p) },
-                            leadingIcon = { Icon(Icons.Outlined.Person, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) },
-                            trailingIcon = { Icon(Icons.Filled.Close, "Remove", Modifier.size(14.dp)) },
-                        )
-                    }
+                    current.forEach { p -> PersonChip(p, selected = true, onClick = { onRemove(p) }) }
                 }
                 if (suggestions.isNotEmpty()) {
                     Text("People you've mentioned", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        suggestions.forEach { p ->
-                            AssistChip(
-                                onClick = { onAdd(p) },
-                                label = { Text(p) },
-                                leadingIcon = { Icon(Icons.Outlined.Person, null, Modifier.size(16.dp)) },
-                            )
-                        }
+                        suggestions.forEach { p -> PersonChip(p, onClick = { onAdd(p) }) }
                     }
                 }
             }
