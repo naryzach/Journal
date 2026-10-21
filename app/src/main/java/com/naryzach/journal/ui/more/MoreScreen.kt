@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.naryzach.journal.data.backup.BackupSettingsSummary
+import com.naryzach.journal.data.db.PersonCount
 import com.naryzach.journal.data.settings.AppSettings
 import com.naryzach.journal.data.settings.BackupSettings
 import com.naryzach.journal.data.settings.LockMode
@@ -54,6 +56,7 @@ fun MoreScreen(nav: (String) -> Unit) {
     val trash by c.repo.trashCount.collectAsStateWithLifecycle(initialValue = 0)
     val journals by c.repo.journals.collectAsStateWithLifecycle(initialValue = emptyList())
     val tags by c.repo.tagCounts.collectAsStateWithLifecycle(initialValue = emptyList())
+    val people by c.repo.peopleCounts.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val context = LocalContext.current
     val version = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
@@ -62,6 +65,7 @@ fun MoreScreen(nav: (String) -> Unit) {
         Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Group("Writing")
             Item(Icons.AutoMirrored.Filled.MenuBook, "Journals", "${journals.size} ${if (journals.size == 1) "journal" else "journals"}") { nav("settings/journals") }
+            Item(Icons.Outlined.Person, "People", "${people.size} mentioned") { nav("settings/people") }
             Item(Icons.AutoMirrored.Filled.Label, "Tags", "${tags.size} in use") { nav("settings/tags") }
             Item(Icons.AutoMirrored.Filled.NoteAdd, "Templates", "Daily reflection, gratitude, weekly review and your own") { nav("settings/templates") }
             Item(

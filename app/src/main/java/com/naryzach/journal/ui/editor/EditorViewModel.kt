@@ -25,6 +25,7 @@ import com.naryzach.journal.data.db.AttachmentEntity
 import com.naryzach.journal.data.db.AttachmentKind
 import com.naryzach.journal.data.db.JournalEntity
 import com.naryzach.journal.data.db.TagCount
+import com.naryzach.journal.data.db.PersonCount
 import com.naryzach.journal.data.media.ImportedMedia
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -70,6 +71,7 @@ class EditorViewModel(
     var longitude by mutableStateOf<Double?>(null)
     var weather by mutableStateOf("")
     var tags by mutableStateOf(listOf<String>())
+    var people by mutableStateOf(listOf<String>())
     var attachments by mutableStateOf(listOf<AttachmentEntity>())
 
     var status by mutableStateOf(SaveStatus.IDLE)
@@ -89,6 +91,7 @@ class EditorViewModel(
 
     val journals: StateFlow<List<JournalEntity>> = c.repo.journals.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val tagCounts: StateFlow<List<TagCount>> = c.repo.tagCounts.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val peopleCounts: StateFlow<List<PersonCount>> = c.repo.peopleCounts.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val templates = c.repo.templates.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private var persisted = false
@@ -137,7 +140,7 @@ class EditorViewModel(
     private fun apply(d: EntryDraft) {
         journalId = d.journalId; title = d.title; body = TextFieldValue(d.body, TextRange(d.body.length)); createdAt = d.createdAt; zoneId = d.zoneId
         mood = d.mood; starred = d.starred; placeName = d.placeName; latitude = d.latitude; longitude = d.longitude; weather = d.weather
-        tags = d.tags; attachments = d.attachments
+        tags = d.tags; people = d.people; attachments = d.attachments
     }
 
     private fun setBodyText(text: String) { body = TextFieldValue(text, TextRange(text.length)) }
@@ -147,7 +150,7 @@ class EditorViewModel(
 
     fun currentDraft() = EntryDraft(
         id = id, journalId = journalId, title = title, body = body.text, createdAt = createdAt, zoneId = zoneId, mood = mood, starred = starred,
-        placeName = placeName, latitude = latitude, longitude = longitude, weather = weather, tags = tags, attachments = attachments,
+        placeName = placeName, latitude = latitude, longitude = longitude, weather = weather, tags = tags, people = people, attachments = attachments,
     )
 
     val wordCount get() = Md.wordCount(title + "\n" + body.text)
@@ -319,6 +322,14 @@ class EditorViewModel(
     }
 
     fun removeTag(tag: String) { tags = tags - tag; touched() }
+
+    fun addPeople(raw: String) {
+        val add = TagNames.parse(raw)
+        if (add.isEmpty()) return
+        people = (people + add).distinct(); touched()
+    }
+
+    fun removePerson(person: String) { people = people - person; touched() }
 
     fun clearPlace() { placeName = ""; latitude = null; longitude = null; weather = ""; touched() }
 

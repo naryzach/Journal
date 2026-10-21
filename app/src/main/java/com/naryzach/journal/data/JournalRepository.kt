@@ -12,7 +12,9 @@ import com.naryzach.journal.data.db.EntryEntity
 import com.naryzach.journal.data.db.EntryFilter
 import com.naryzach.journal.data.db.EntryQueries
 import com.naryzach.journal.data.db.EntryRow
+import com.naryzach.journal.data.db.EntryPersonEntity
 import com.naryzach.journal.data.db.EntryTagEntity
+import com.naryzach.journal.data.db.PersonCount
 import com.naryzach.journal.data.db.JournalCount
 import com.naryzach.journal.data.db.JournalEntity
 import com.naryzach.journal.data.db.MediaTotals
@@ -43,6 +45,7 @@ data class EntryDraft(
     val longitude: Double?,
     val weather: String,
     val tags: List<String>,
+    val people: List<String> = emptyList(),
     val attachments: List<AttachmentEntity>,
     val deletedAt: Long? = null,
     /** When it was last saved; 0 for a draft that has never been saved. */
@@ -50,7 +53,7 @@ data class EntryDraft(
 ) {
     /** True when there is nothing worth saving yet. */
     val isBlank: Boolean
-        get() = title.isBlank() && body.isBlank() && attachments.isEmpty() && tags.isEmpty() && mood == 0 && placeName.isBlank()
+        get() = title.isBlank() && body.isBlank() && attachments.isEmpty() && tags.isEmpty() && people.isEmpty() && mood == 0 && placeName.isBlank()
 
     val date: LocalDate get() = Instant.ofEpochMilli(createdAt).atZone(zone()).toLocalDate()
 
@@ -59,7 +62,7 @@ data class EntryDraft(
     companion object {
         fun blank(journalId: String, at: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()) = EntryDraft(
             id = UUID.randomUUID().toString(), journalId = journalId, title = "", body = "", createdAt = at, zoneId = zone.id,
-            mood = 0, starred = false, placeName = "", latitude = null, longitude = null, weather = "", tags = emptyList(), attachments = emptyList(),
+            mood = 0, starred = false, placeName = "", latitude = null, longitude = null, weather = "", tags = emptyList(), people = emptyList(), attachments = emptyList(),
         )
     }
 }
@@ -80,6 +83,7 @@ data class EntryItem(
     val photoCount: Int,
     val audioCount: Int,
     val tags: List<String>,
+    val people: List<String> = emptyList(),
     val firstPhoto: String?,
     val deletedAt: Long?,
 ) {
@@ -89,7 +93,7 @@ data class EntryItem(
 fun EntryRow.toItem() = EntryItem(
     id = id, journalId = journalId, title = title, preview = Md.preview(preview, 260), createdAt = createdAt, zoneId = zoneId,
     dayEpoch = dayEpoch, mood = mood, starred = starred, wordCount = wordCount, placeName = placeName, photoCount = photoCount,
-    audioCount = audioCount, tags = tagsCsv?.split(',')?.filter { it.isNotBlank() }?.sorted().orEmpty(), firstPhoto = firstPhoto, deletedAt = deletedAt,
+    audioCount = audioCount, tags = tagsCsv?.split(',')?.filter { it.isNotBlank() }?.sorted().orEmpty(), people = peopleCsv?.split(',')?.filter { it.isNotBlank() }?.sorted().orEmpty(), firstPhoto = firstPhoto, deletedAt = deletedAt,
 )
 
 class JournalRepository(private val db: AppDatabase, val media: MediaFiles) {
@@ -98,6 +102,7 @@ class JournalRepository(private val db: AppDatabase, val media: MediaFiles) {
     private val tagsDao = db.tagDao()
     private val attachments = db.attachmentDao()
     private val templatesDao = db.templateDao()
+    private val peopleDao = db.personDao()
 
     /** Called after anything the journal contains changes; the backup scheduler uses it to queue a backup. */
     var onChanged: (() -> Unit)? = null
@@ -106,14 +111,15 @@ class JournalRepository(private val db: AppDatabase, val media: MediaFiles) {
     val journals: Flow<List<JournalEntity>> = journalsDao.observeAll()
     val journalCounts: Flow<List<JournalCount>> = journalsDao.observeCounts()
     val tagCounts: Flow<List<TagCount>> = tagsDao.observeCounts()
+    val peopleCounts: Flow<List<PersonCount>> = peopleDao.observeCounts()
     val stats: Flow<List<EntryStat>> = entries.observeStats()
     val entryCount: Flow<Int> = entries.observeCount()
     val trashCount: Flow<Int> = entries.observeTrashCount()
     val mediaTotals: Flow<MediaTotals> = attachments.observeTotals()
 
     /** Built-in templates followed by the person's own. */
-    val templates: Flow<List<EntryTemplate>> = templatesDao.observeAll().map { custom ->
-        Templates.builtIn + custom.map { EntryTemplate(it.id, it.name, it.title, it.body, TagNames.parse(it.tags)) }
+    val templates: Flow<List<EntryTemplate>> = templatesDao.observeAll().map { list ->
+        list.map { EntryTemplate(it.id, it.name, it.title, it.body, TagNames.parse(it.tags), builtIn = false) }
     }
 
     fun entries(filter: EntryFilter): Flow<List<EntryItem>> =
@@ -124,16 +130,16 @@ class JournalRepository(private val db: AppDatabase, val media: MediaFiles) {
     fun observeEntry(id: String): Flow<EntryEntity?> = entries.observe(id)
 
     fun observeDraft(id: String): Flow<EntryDraft?> =
-        combine(entries.observe(id), tagsDao.observeOf(id), attachments.observeOf(id)) { e, t, a -> e?.toDraft(t, a) }
+        combine(entries.observe(id), tagsDao.observeOf(id), peopleDao.observeOf(id), attachments.observeOf(id)) { e, t, p, a -> e?.toDraft(t, p, a) }
 
     suspend fun load(id: String): EntryDraft? {
         val e = entries.get(id) ?: return null
-        return e.toDraft(tagsDao.of(id), attachments.of(id))
+        return e.toDraft(tagsDao.of(id), peopleDao.of(id), attachments.of(id))
     }
 
-    private fun EntryEntity.toDraft(tags: List<String>, atts: List<AttachmentEntity>) = EntryDraft(
+    private fun EntryEntity.toDraft(tags: List<String>, people: List<String>, atts: List<AttachmentEntity>) = EntryDraft(
         id = id, journalId = journalId, title = title, body = body, createdAt = createdAt, zoneId = zoneId, mood = mood, starred = starred,
-        placeName = placeName, latitude = latitude, longitude = longitude, weather = weather, tags = tags, attachments = atts, deletedAt = deletedAt, updatedAt = updatedAt,
+        placeName = placeName, latitude = latitude, longitude = longitude, weather = weather, tags = tags, people = people, attachments = atts, deletedAt = deletedAt, updatedAt = updatedAt,
     )
 
     // ---- writing -------------------------------------------------------------------------------------------
@@ -143,6 +149,7 @@ class JournalRepository(private val db: AppDatabase, val media: MediaFiles) {
         val zone = d.zone()
         val at = Instant.ofEpochMilli(d.createdAt).atZone(zone)
         val tags = d.tags.map(TagNames::normalize).filter { it.isNotEmpty() }.distinct()
+        val people = d.people.map(TagNames::normalize).filter { it.isNotEmpty() }.distinct()
         val previous = attachments.of(d.id)
         val keep = d.attachments.map { it.id }
         db.withTransaction {
@@ -156,6 +163,8 @@ class JournalRepository(private val db: AppDatabase, val media: MediaFiles) {
             )
             tagsDao.clear(d.id)
             tagsDao.insertAll(tags.map { EntryTagEntity(d.id, it) })
+            peopleDao.clear(d.id)
+            peopleDao.insertAll(people.map { EntryPersonEntity(d.id, it) })
             if (keep.isEmpty()) attachments.deleteOf(d.id) else attachments.deleteExcept(d.id, keep)
             attachments.upsertAll(d.attachments.mapIndexed { i, a -> a.copy(entryId = d.id, sortOrder = i) })
         }
@@ -216,6 +225,11 @@ class JournalRepository(private val db: AppDatabase, val media: MediaFiles) {
         if (journalsDao.count() == 0) {
             journalsDao.upsert(JournalEntity(UUID.randomUUID().toString(), "Journal", JOURNAL_COLORS[0], 0, System.currentTimeMillis()))
         }
+        if (templatesDao.all().isEmpty()) {
+            Templates.builtIn.forEachIndexed { i, t ->
+                templatesDao.upsert(TemplateEntity(t.id, t.name, t.title, t.body, t.tags.joinToString(","), i))
+            }
+        }
         val all = journalsDao.all()
         return all.firstOrNull { it.id == preferred }?.id ?: all.first().id
     }
@@ -261,10 +275,26 @@ class JournalRepository(private val db: AppDatabase, val media: MediaFiles) {
         }
     }
 
+    // ---- people --------------------------------------------------------------------------------------------
+
+    suspend fun renamePerson(old: String, new: String) {
+        val to = TagNames.normalize(new)
+        if (to.isEmpty() || to == old) return
+        peopleDao.rename(old, to, System.currentTimeMillis())
+    }
+
+    suspend fun deletePerson(person: String) {
+        db.withTransaction {
+            peopleDao.touchEntriesWith(person, System.currentTimeMillis())
+            peopleDao.delete(person)
+        }
+    }
+
     // ---- templates -----------------------------------------------------------------------------------------
 
     suspend fun saveTemplate(t: EntryTemplate) {
-        val sort = templatesDao.all().size
+        val existing = templatesDao.get(t.id)
+        val sort = existing?.sortOrder ?: (templatesDao.all().maxOfOrNull { it.sortOrder } ?: -1) + 1
         templatesDao.upsert(TemplateEntity(t.id, t.name.trim().ifBlank { "Template" }, t.title, t.body, t.tags.joinToString(","), sort))
     }
 

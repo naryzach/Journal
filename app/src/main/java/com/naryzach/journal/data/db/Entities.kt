@@ -54,6 +54,14 @@ data class EntryEntity(
 )
 data class EntryTagEntity(val entryId: String, val tag: String)
 
+@Entity(
+    tableName = "entry_people",
+    primaryKeys = ["entryId", "person"],
+    foreignKeys = [ForeignKey(EntryEntity::class, parentColumns = ["id"], childColumns = ["entryId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("person")],
+)
+data class EntryPersonEntity(val entryId: String, val person: String)
+
 object AttachmentKind {
     const val PHOTO = 0
     const val AUDIO = 1
@@ -109,11 +117,14 @@ data class EntryRow(
     val photoCount: Int,
     val audioCount: Int,
     val tagsCsv: String?,
+    val peopleCsv: String? = null,
     val firstPhoto: String?,
     val deletedAt: Long?,
 )
 
 data class TagCount(val tag: String, val count: Int)
+
+data class PersonCount(val person: String, val count: Int)
 
 data class MediaTotals(val count: Int, val bytes: Long)
 

@@ -9,17 +9,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
-        JournalEntity::class, EntryEntity::class, EntryTagEntity::class,
+        JournalEntity::class, EntryEntity::class, EntryTagEntity::class, EntryPersonEntity::class,
         AttachmentEntity::class, TemplateEntity::class,
         HabitEntity::class, HabitRecordEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun journalDao(): JournalDao
     abstract fun entryDao(): EntryDao
     abstract fun tagDao(): TagDao
+    abstract fun personDao(): PersonDao
     abstract fun attachmentDao(): AttachmentDao
     abstract fun templateDao(): TemplateDao
     abstract fun habitDao(): HabitDao
@@ -71,9 +72,25 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `entry_people` (
+                        `entryId` TEXT NOT NULL,
+                        `person` TEXT NOT NULL,
+                        PRIMARY KEY(`entryId`, `person`),
+                        FOREIGN KEY(`entryId`) REFERENCES `entries`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_entry_people_person` ON `entry_people` (`person`)")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "journal.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

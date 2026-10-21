@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.SentimentSatisfied
 import androidx.compose.material.icons.filled.SentimentVeryDissatisfied
 import androidx.compose.material.icons.filled.SentimentVerySatisfied
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -148,11 +149,13 @@ fun EntryCard(
             } else if (item.title.isBlank()) {
                 Text(if (item.photoCount > 0) "Photo" else if (item.audioCount > 0) "Voice note" else "Empty entry", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
             }
-            val hasMeta = item.photoCount > 0 || item.audioCount > 0 || item.placeName.isNotBlank() || item.tags.isNotEmpty()
+            val hasMeta = item.photoCount > 0 || item.audioCount > 0 || item.placeName.isNotBlank() || item.people.isNotEmpty() || item.tags.isNotEmpty()
             if (hasMeta) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (item.photoCount > 0) Meta(Icons.Filled.Image, "${item.photoCount}")
                 if (item.audioCount > 0) Meta(Icons.Filled.GraphicEq, "${item.audioCount}")
                 if (item.placeName.isNotBlank()) Meta(Icons.Filled.Place, item.placeName)
+                item.people.take(2).forEach { Meta(Icons.Outlined.Person, it) }
+                if (item.people.size > 2) Meta(Icons.Outlined.Person, "+${item.people.size - 2}")
                 item.tags.take(3).forEach { Text("#$it", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
                 if (item.tags.size > 3) Text("+${item.tags.size - 3}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

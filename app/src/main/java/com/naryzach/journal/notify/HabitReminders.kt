@@ -86,9 +86,9 @@ class HabitReminderScheduler(
         NotificationManagerCompat.from(context).cancel(notificationId(habitId))
     }
 
-    fun postNotification(habit: HabitEntity, todayEpoch: Long = LocalDate.now().toEpochDay()) {
+    /** Returns false when nothing was shown because notifications are not allowed. */
+    fun postNotification(habit: HabitEntity, todayEpoch: Long = LocalDate.now().toEpochDay()): Boolean =
         postHabitNotification(context, habit, todayEpoch)
-    }
 
     companion object {
         const val HABIT_CHANNEL = "habit_reminders"
@@ -131,12 +131,14 @@ class HabitReminderScheduler(
     }
 }
 
-fun postHabitNotification(context: Context, habit: HabitEntity, todayEpoch: Long) {
+/** Shows the habit's reminder. Returns false, and shows nothing, when the app isn't allowed to post notifications. */
+fun postHabitNotification(context: Context, habit: HabitEntity, todayEpoch: Long): Boolean {
     if (Build.VERSION.SDK_INT >= 33 &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     ) {
-        return
+        return false
     }
+    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
     HabitReminderScheduler.ensureChannel(context)
 
     // Tap action: open the app to the habits screen
@@ -188,6 +190,7 @@ fun postHabitNotification(context: Context, habit: HabitEntity, todayEpoch: Long
         .build()
 
     NotificationManagerCompat.from(context).notify(notifId, n)
+    return true
 }
 
 class HabitReminderReceiver : BroadcastReceiver() {

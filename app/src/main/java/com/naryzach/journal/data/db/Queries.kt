@@ -9,6 +9,7 @@ data class EntryFilter(
     val text: String = "",
     /** The entry must carry every one of these tags. */
     val tags: Set<String> = emptySet(),
+    val people: Set<String> = emptySet(),
     /** The entry's mood must be one of these (1..5). */
     val moods: Set<Int> = emptySet(),
     val starredOnly: Boolean = false,
@@ -25,11 +26,11 @@ data class EntryFilter(
 ) {
     /** True when something narrows the list beyond "everything in the journal(s)". */
     val isFiltering: Boolean
-        get() = text.isNotBlank() || tags.isNotEmpty() || moods.isNotEmpty() || starredOnly || withPhotos || fromDay != null || toDay != null
+        get() = text.isNotBlank() || tags.isNotEmpty() || people.isNotEmpty() || moods.isNotEmpty() || starredOnly || withPhotos || fromDay != null || toDay != null
 
     /** The filters other than the text search and journal, for the "filters" badge. */
     val activeCount: Int
-        get() = (if (tags.isNotEmpty()) 1 else 0) + (if (moods.isNotEmpty()) 1 else 0) + (if (starredOnly) 1 else 0) +
+        get() = (if (tags.isNotEmpty()) 1 else 0) + (if (people.isNotEmpty()) 1 else 0) + (if (moods.isNotEmpty()) 1 else 0) + (if (starredOnly) 1 else 0) +
             (if (withPhotos) 1 else 0) + (if (fromDay != null || toDay != null) 1 else 0)
 }
 
@@ -73,13 +74,18 @@ object EntryQueries {
             where.add("EXISTS (SELECT 1 FROM entry_tags t WHERE t.entryId = e.id AND t.tag = ?)")
             args.add(tag)
         }
+        for (person in f.people) {
+            where.add("EXISTS (SELECT 1 FROM entry_people ep WHERE ep.entryId = e.id AND ep.person = ?)")
+            args.add(person)
+        }
         for (term in terms) {
             val p = like(term)
             where.add(
                 "(e.title LIKE ? ESCAPE '\\' OR e.body LIKE ? ESCAPE '\\' OR e.placeName LIKE ? ESCAPE '\\' " +
-                    "OR EXISTS (SELECT 1 FROM entry_tags t WHERE t.entryId = e.id AND t.tag LIKE ? ESCAPE '\\'))"
+                    "OR EXISTS (SELECT 1 FROM entry_tags t WHERE t.entryId = e.id AND t.tag LIKE ? ESCAPE '\\') " +
+                    "OR EXISTS (SELECT 1 FROM entry_people ep WHERE ep.entryId = e.id AND ep.person LIKE ? ESCAPE '\\'))"
             )
-            repeat(4) { args.add(p) }
+            repeat(5) { args.add(p) }
         }
 
         val order = when {
@@ -92,6 +98,7 @@ object EntryQueries {
             append("(SELECT COUNT(*) FROM attachments a WHERE a.entryId = e.id AND a.kind = 0) AS photoCount, ")
             append("(SELECT COUNT(*) FROM attachments a WHERE a.entryId = e.id AND a.kind = 1) AS audioCount, ")
             append("(SELECT group_concat(t.tag, ',') FROM entry_tags t WHERE t.entryId = e.id) AS tagsCsv, ")
+            append("(SELECT group_concat(ep.person, ',') FROM entry_people ep WHERE ep.entryId = e.id) AS peopleCsv, ")
             append("(SELECT a.fileName FROM attachments a WHERE a.entryId = e.id AND a.kind = 0 ORDER BY a.sortOrder, a.createdAt LIMIT 1) AS firstPhoto, ")
             append("e.deletedAt AS deletedAt FROM entries e WHERE ").append(where.joinToString(" AND "))
             append(" ORDER BY ").append(order)

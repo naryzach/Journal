@@ -70,6 +70,7 @@ data class EntryDto(
     val weather: String = "",
     val deletedAt: Long? = null,
     val tags: List<String> = emptyList(),
+    val people: List<String> = emptyList(),
     val attachments: List<AttachmentDto> = emptyList(),
 )
 

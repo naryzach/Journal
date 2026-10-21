@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NoteAdd
@@ -148,6 +149,7 @@ fun EditorScreen(
     val w = MaterialTheme.writing
     val journals by vm.journals.collectAsStateWithLifecycle()
     val tagCounts by vm.tagCounts.collectAsStateWithLifecycle()
+    val peopleCounts by vm.peopleCounts.collectAsStateWithLifecycle()
     val templates by vm.templates.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val bodyFocus = remember { FocusRequester() }
@@ -158,6 +160,7 @@ fun EditorScreen(
     var timePicker by remember { mutableStateOf(false) }
     var moodDialog by remember { mutableStateOf(false) }
     var tagDialog by remember { mutableStateOf(false) }
+    var personDialog by remember { mutableStateOf(false) }
     var templateSheet by remember { mutableStateOf(false) }
     var promptDialog by remember { mutableStateOf(false) }
     var recordDialog by remember { mutableStateOf(false) }
@@ -258,6 +261,7 @@ fun EditorScreen(
                         Tool(Icons.Filled.PhotoCamera, "Take a photo", ::takePhoto)
                         Tool(Icons.Filled.Mic, "Record a voice note", ::record)
                         Tool(Icons.Filled.EmojiEmotions, "Mood", { moodDialog = true })
+                        Tool(Icons.Outlined.Person, "People", { personDialog = true })
                         Tool(Icons.AutoMirrored.Filled.Label, "Tags", { tagDialog = true })
                         if (vm.locating) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
                         else Tool(Icons.Filled.MyLocation, "Add location", ::locate)
@@ -347,6 +351,19 @@ fun EditorScreen(
                     trailingIcon = { Icon(Icons.Filled.Close, "Remove location", Modifier.size(16.dp)) },
                 )
                 if (vm.weather.isNotBlank()) AssistChip({}, label = { Text(vm.weather) }, leadingIcon = { Icon(Icons.Filled.WbSunny, null, Modifier.size(18.dp)) })
+                vm.people.forEach { p ->
+                    AssistChip(
+                        onClick = { vm.removePerson(p) },
+                        label = { Text(p) },
+                        leadingIcon = { Icon(Icons.Outlined.Person, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) },
+                        trailingIcon = { Icon(Icons.Filled.Close, "Remove person", Modifier.size(14.dp)) },
+                    )
+                }
+                AssistChip(
+                    onClick = { personDialog = true },
+                    label = { Text("add person") },
+                    leadingIcon = { Icon(Icons.Outlined.Person, null, Modifier.size(16.dp)) },
+                )
                 vm.tags.forEach { t ->
                     TagChip(t, onClick = { vm.removeTag(t) }, trailing = { Icon(Icons.Filled.Close, "Remove tag", Modifier.padding(start = 4.dp).size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) })
                 }
@@ -375,6 +392,7 @@ fun EditorScreen(
         },
         confirmButton = { TextButton({ moodDialog = false }) { Text("Done") } },
     )
+    if (personDialog) PersonDialog(vm.people, peopleCounts.map { it.person }, onAdd = vm::addPeople, onRemove = vm::removePerson, onDismiss = { personDialog = false })
     if (tagDialog) TagDialog(vm.tags, tagCounts.map { it.tag }, onAdd = vm::addTags, onRemove = vm::removeTag, onDismiss = { tagDialog = false })
     if (templateSheet) TemplateSheet(templates, onPick = { vm.applyTemplate(it); templateSheet = false }, onDismiss = { templateSheet = false })
     if (promptDialog) PromptDialog(onUse = { vm.usePrompt(it); promptDialog = false }, onDismiss = { promptDialog = false })
@@ -477,5 +495,54 @@ private fun RecordDialog(ms: Long, onStop: () -> Unit, onCancel: () -> Unit) {
         },
         confirmButton = { TextButton(onStop) { Icon(Icons.Filled.Stop, null, Modifier.size(18.dp)); Text("Stop and keep", Modifier.padding(start = 6.dp)) } },
         dismissButton = { TextButton(onCancel) { Text("Discard") } },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PersonDialog(current: List<String>, all: List<String>, onAdd: (String) -> Unit, onRemove: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf("") }
+    val suggestions = remember(text, current, all) {
+        val q = text.trim().lowercase()
+        all.filter { it !in current && (q.isEmpty() || it.lowercase().contains(q)) }.take(12)
+    }
+    fun submit() { if (text.isNotBlank()) { onAdd(text); text = "" } }
+    AlertDialog(
+        onDismissRequest = { submit(); onDismiss() },
+        title = { Text("People") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    text, { if (it.endsWith(",")) { onAdd(it); text = "" } else text = it },
+                    label = { Text("Add a person") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, capitalization = KeyboardCapitalization.Words),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    supportingText = { Text("Separate several with commas") },
+                )
+                if (current.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    current.forEach { p ->
+                        AssistChip(
+                            onClick = { onRemove(p) },
+                            label = { Text(p) },
+                            leadingIcon = { Icon(Icons.Outlined.Person, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) },
+                            trailingIcon = { Icon(Icons.Filled.Close, "Remove", Modifier.size(14.dp)) },
+                        )
+                    }
+                }
+                if (suggestions.isNotEmpty()) {
+                    Text("People you've mentioned", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        suggestions.forEach { p ->
+                            AssistChip(
+                                onClick = { onAdd(p) },
+                                label = { Text(p) },
+                                leadingIcon = { Icon(Icons.Outlined.Person, null, Modifier.size(16.dp)) },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ submit(); onDismiss() }) { Text("Done") } },
     )
 }

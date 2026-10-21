@@ -166,6 +166,46 @@ interface TagDao {
 }
 
 @Dao
+interface PersonDao {
+    @Query("SELECT person, COUNT(DISTINCT entryId) AS count FROM entry_people WHERE entryId IN (SELECT id FROM entries WHERE deletedAt IS NULL) GROUP BY person ORDER BY count DESC, person")
+    fun observeCounts(): Flow<List<PersonCount>>
+
+    @Query("SELECT person FROM entry_people WHERE entryId = :entryId ORDER BY person")
+    suspend fun of(entryId: String): List<String>
+
+    @Query("SELECT person FROM entry_people WHERE entryId = :entryId ORDER BY person")
+    fun observeOf(entryId: String): Flow<List<String>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(people: List<EntryPersonEntity>)
+
+    @Query("DELETE FROM entry_people WHERE entryId = :entryId")
+    suspend fun clear(entryId: String)
+
+    @Query("SELECT * FROM entry_people")
+    suspend fun all(): List<EntryPersonEntity>
+
+    @Query("UPDATE entries SET updatedAt = :now WHERE id IN (SELECT entryId FROM entry_people WHERE person = :person)")
+    suspend fun touchEntriesWith(person: String, now: Long)
+
+    @Query("UPDATE OR IGNORE entry_people SET person = :to WHERE person = :from")
+    suspend fun renameRaw(from: String, to: String)
+
+    @Query("DELETE FROM entry_people WHERE person = :person")
+    suspend fun delete(person: String)
+
+    @Query("DELETE FROM entry_people")
+    suspend fun deleteAll()
+
+    @Transaction
+    suspend fun rename(from: String, to: String, now: Long) {
+        touchEntriesWith(from, now)
+        renameRaw(from, to)
+        delete(from)
+    }
+}
+
+@Dao
 interface AttachmentDao {
     @Query("SELECT * FROM attachments WHERE entryId = :entryId ORDER BY sortOrder, createdAt")
     suspend fun of(entryId: String): List<AttachmentEntity>
@@ -271,6 +311,9 @@ interface HabitDao {
 
     @Query("SELECT * FROM habit_records WHERE dayEpoch BETWEEN :startDay AND :endDay")
     suspend fun recordsBetween(startDay: Long, endDay: Long): List<HabitRecordEntity>
+
+    @Query("SELECT * FROM habit_records WHERE completed = 1")
+    fun observeCompletedRecords(): Flow<List<HabitRecordEntity>>
 
     @Query("SELECT * FROM habit_records")
     suspend fun allRecords(): List<HabitRecordEntity>

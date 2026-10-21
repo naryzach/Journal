@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -134,6 +136,7 @@ fun EntryScreen(
     onEdit: (String) -> Unit,
     onOpenPhoto: (String, Int) -> Unit,
     onOpenTag: (String) -> Unit,
+    onOpenPerson: ((String) -> Unit)? = null,
     onOpenEntry: (String) -> Unit,
 ) {
     val vm = appViewModel(key = "entry-$id") { EntryViewModel(it, id) }
@@ -260,7 +263,16 @@ fun EntryScreen(
             if (audio.isNotEmpty()) Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 audio.forEach { AudioRow(it.id, c.media.file(it.fileName), it.durationMs) }
             }
-            if (draft.tags.isNotEmpty()) FlowRow(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (draft.people.isNotEmpty()) FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                draft.people.forEach { p ->
+                    AssistChip(
+                        onClick = { onOpenPerson?.invoke(p) },
+                        label = { Text(p) },
+                        leadingIcon = { Icon(Icons.Outlined.Person, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) },
+                    )
+                }
+            }
+            if (draft.tags.isNotEmpty()) FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 draft.tags.forEach { t -> TagChip(t, onClick = { onOpenTag(t) }) }
             }
             val words = Md.wordCount(draft.title + "\n" + draft.body)

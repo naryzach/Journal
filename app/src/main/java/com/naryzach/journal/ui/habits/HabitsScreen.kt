@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Today
+import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -359,7 +360,7 @@ fun HabitsScreen() {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text("🌱", fontSize = 48.sp)
+                        Icon(androidx.compose.material.icons.Icons.Filled.TrackChanges, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
                         Text(
                             "No habits tracked yet",
                             style = MaterialTheme.typography.titleMedium,
@@ -611,12 +612,19 @@ private fun HabitItemCard(
                         fontWeight = FontWeight.SemiBold,
                     )
                     if (progress.currentStreak > 0) {
-                        Text(
-                            "🔥${progress.currentStreak}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFE65100),
-                        )
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                "${progress.currentStreak}d",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
 

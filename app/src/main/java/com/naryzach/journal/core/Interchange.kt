@@ -157,7 +157,7 @@ object NoteImport {
      * else a leading "# Title" line, else the file name. [lastModified] is the fallback date.
      */
     fun parse(fileName: String, text: String, lastModified: Long, zone: ZoneId = ZoneId.systemDefault()): ParsedNote {
-        val normalized = text.replace("\r\n", "\n").replace('\r', '\n').removePrefix("﻿")
+        val normalized = text.replace("\r\n", "\n").replace('\r', '\n').removePrefix("\uFEFF")
         var meta = emptyMap<String, String>()
         var tags = emptyList<String>()
         var body = normalized

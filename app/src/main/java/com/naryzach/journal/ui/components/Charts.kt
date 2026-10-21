@@ -2,6 +2,9 @@ package com.naryzach.journal.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +40,9 @@ import com.naryzach.journal.ui.theme.extra
 import java.time.DayOfWeek
 import java.time.LocalDate
 
-/** A GitHub-style grid: one column per week, one row per weekday, shaded by how much was written that day. */
+/** A GitHub-style grid: one column per week, one row per weekday, shaded by how much was written that day.
+ * Horizontally scrollable so users can explore their entire writing history back in time.
+ */
 @Composable
 fun HeatmapChart(
     wordsPerDay: Map<Long, Int>,
@@ -49,16 +54,40 @@ fun HeatmapChart(
     val heat = MaterialTheme.extra.heat
     val typical = Insights.typicalWords(wordsPerDay)
     val start = Insights.heatmapStart(today, weeks, weekStart)
-    Canvas(modifier.fillMaxWidth().height(((7 * 14) + 6 * 3).dp)) {
-        val gap = 3.dp.toPx()
-        val cell = ((size.width - gap * (weeks - 1)) / weeks).coerceAtMost((size.height - gap * 6) / 7)
-        val radius = CornerRadius(cell * 0.25f)
-        val left = (size.width - (cell * weeks + gap * (weeks - 1))) / 2
-        for (w in 0 until weeks) for (d in 0 until 7) {
-            val day = start.plusDays((w * 7 + d).toLong())
-            if (day.isAfter(today)) continue
-            val level = Insights.heatLevel(wordsPerDay[day.toEpochDay()] ?: 0, typical)
-            drawRoundRect(heat[level], Offset(left + w * (cell + gap), d * (cell + gap)), Size(cell, cell), radius)
+    val cellDp = 13.dp
+    val gapDp = 3.dp
+    val heightDp = ((7 * 13) + (6 * 3)).dp
+    val widthDp = (weeks * 13 + (weeks - 1).coerceAtLeast(0) * 3).dp
+
+    val scrollState = rememberScrollState()
+    LaunchedEffect(weeks) {
+        scrollState.scrollTo(scrollState.maxValue)
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(scrollState),
+    ) {
+        Canvas(
+            Modifier
+                .width(widthDp)
+                .height(heightDp)
+        ) {
+            val cell = cellDp.toPx()
+            val gap = gapDp.toPx()
+            val radius = CornerRadius(cell * 0.25f)
+            for (w in 0 until weeks) for (d in 0 until 7) {
+                val day = start.plusDays((w * 7 + d).toLong())
+                if (day.isAfter(today)) continue
+                val level = Insights.heatLevel(wordsPerDay[day.toEpochDay()] ?: 0, typical)
+                drawRoundRect(
+                    heat[level],
+                    Offset(w * (cell + gap), d * (cell + gap)),
+                    Size(cell, cell),
+                    radius,
+                )
+            }
         }
     }
 }

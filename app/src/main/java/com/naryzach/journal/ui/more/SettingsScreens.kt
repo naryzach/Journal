@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.RestoreFromTrash
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -74,6 +76,7 @@ import com.naryzach.journal.core.EntryTemplate
 import com.naryzach.journal.core.TagNames
 import com.naryzach.journal.data.JournalRepository
 import com.naryzach.journal.data.db.EntryFilter
+import com.naryzach.journal.data.db.PersonCount
 import com.naryzach.journal.data.db.JournalEntity
 import com.naryzach.journal.data.settings.AppSettings
 import com.naryzach.journal.data.settings.TextSize
@@ -271,8 +274,9 @@ fun ReminderScreen(onBack: () -> Unit) {
                                     if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                                         permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     }
-                                    c.habitReminders.postNotification(habitsWithReminders.first())
-                                    habitNotice = "Test alert sent for '${habitsWithReminders.first().name}'!"
+                                    val shown = c.habitReminders.postNotification(habitsWithReminders.first())
+                                    habitNotice = if (shown) "Test alert sent for '${habitsWithReminders.first().name}'!"
+                                    else "Nothing was shown because notifications are off for Journal. Allow them, then try again."
                                 },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             ) {
@@ -433,6 +437,60 @@ fun TagEntriesScreen(tag: String, onBack: () -> Unit, onOpenEntry: (String) -> U
     }
 }
 
+// ============================================================================================== people ===
+
+@Composable
+fun PeopleScreen(onBack: () -> Unit, onOpenPerson: (String) -> Unit) {
+    val c = container()
+    val scope = rememberCoroutineScope()
+    val people by c.repo.peopleCounts.collectAsStateWithLifecycle(initialValue = emptyList())
+    var rename by remember { mutableStateOf<String?>(null) }
+    var delete by remember { mutableStateOf<String?>(null) }
+    var menuFor by remember { mutableStateOf<String?>(null) }
+
+    Page("People", onBack) {
+        if (people.isEmpty()) EmptyState(Icons.Outlined.Person, "No people tagged yet", "Tag people in your journal entries to see everyone mentioned across your life.")
+        else LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+            items(people, key = { it.person }) { p ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { onOpenPerson(p.person) }.padding(start = 20.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.Person, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Text(p.person, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Text("${p.count}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box {
+                        IconButton({ menuFor = p.person }) { Icon(Icons.Filled.MoreVert, "Options for ${p.person}") }
+                        DropdownMenu(menuFor == p.person, { menuFor = null }) {
+                            DropdownMenuItem(text = { Text("Rename or merge") }, onClick = { menuFor = null; rename = p.person })
+                            DropdownMenuItem(text = { Text("Remove from all entries", color = MaterialTheme.colorScheme.error) }, onClick = { menuFor = null; delete = p.person })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    rename?.let { old ->
+        TextInputDialog("Rename $old", old, "New name", onConfirm = { scope.launch { c.repo.renamePerson(old, it) } }, onDismiss = { rename = null })
+    }
+    delete?.let { person ->
+        ConfirmDialog("Remove “$person” from all entries?", "Entries themselves stay, but will no longer be tagged with $person.", "Remove", onConfirm = { scope.launch { c.repo.deletePerson(person) } }, onDismiss = { delete = null }, destructive = true)
+    }
+}
+
+@Composable
+fun PersonFilterScreen(person: String, onBack: () -> Unit, onOpenEntry: (String) -> Unit) {
+    val c = container()
+    val items by remember(person) { c.repo.entries(EntryFilter(people = setOf(person))) }.collectAsStateWithLifecycle(initialValue = emptyList())
+    Page(person, onBack) {
+        if (items.isEmpty()) EmptyState(Icons.Outlined.Person, "No entries", "No entries mention $person.")
+        else LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(items, key = { it.id }) { e -> EntryCard(e, e.firstPhoto?.let { c.media.file(it) }, onClick = { onOpenEntry(e.id) }) }
+        }
+    }
+}
+
 // ========================================================================================= templates ===
 
 @Composable
@@ -455,10 +513,8 @@ fun TemplatesScreen(onBack: () -> Unit, onUse: (String) -> Unit) {
                             Text(com.naryzach.journal.core.Md.preview(t.body, 80), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         }
                         TextButton({ onUse(t.id) }) { Text("Use") }
-                        if (!t.builtIn) {
-                            IconButton({ editing = t }) { Icon(Icons.Filled.Edit, "Edit template") }
-                            IconButton({ delete = t }) { Icon(Icons.Filled.Delete, "Delete template") }
-                        }
+                        IconButton({ editing = t }) { Icon(Icons.Filled.Edit, "Edit template") }
+                        IconButton({ delete = t }) { Icon(Icons.Filled.Delete, "Delete template") }
                     }
                 }
             }

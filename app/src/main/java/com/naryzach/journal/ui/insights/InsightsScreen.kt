@@ -102,8 +102,24 @@ fun InsightsScreen(onOpenTag: (String) -> Unit) {
             SectionTitle("Writing days")
             AppCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HeatmapChart(perDay, today, weeks = 22, weekStart = weekStart)
-                    HeatLegend(Modifier.align(Alignment.End))
+                    val earliestDay = remember(all) { all.minOfOrNull { it.epochDay } ?: today.toEpochDay() }
+                    val heatmapWeeks = remember(earliestDay, today) {
+                        val days = (today.toEpochDay() - earliestDay).coerceAtLeast(0)
+                        ((days + 6) / 7 + 2).coerceIn(26, 520).toInt()
+                    }
+                    HeatmapChart(perDay, today, weeks = heatmapWeeks, weekStart = weekStart)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Scroll back for history",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        HeatLegend()
+                    }
                 }
             }
 

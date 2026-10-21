@@ -29,7 +29,11 @@ class HabitRepository(private val db: AppDatabase) {
 
     var onChanged: (() -> Unit)? = null
     var onHabitCompleted: ((String) -> Unit)? = null
+    /** A habit was deleted or archived (or wiped by a restore): its reminder alarm and notification should go too. */
+    var onHabitRemoved: ((String) -> Unit)? = null
     private fun changed() { onChanged?.invoke() }
+
+    fun removed(habitIds: Collection<String>) { habitIds.forEach { onHabitRemoved?.invoke(it) } }
 
     val activeHabits: Flow<List<HabitEntity>> = dao.observeActive()
     val allHabits: Flow<List<HabitEntity>> = dao.observeAll()
@@ -47,6 +51,8 @@ class HabitRepository(private val db: AppDatabase) {
     fun observeRecordsForHabit(habitId: String): Flow<List<HabitRecordEntity>> = dao.observeRecordsForHabit(habitId)
 
     fun observeRecordsBetween(startDay: Long, endDay: Long): Flow<List<HabitRecordEntity>> = dao.observeRecordsBetween(startDay, endDay)
+
+    fun observeCompletedRecords(): Flow<List<HabitRecordEntity>> = dao.observeCompletedRecords()
 
     /** Observes habits with their progress, streaks and status for a given [dayEpoch]. */
     fun observeHabitsForDay(dayEpoch: Long, todayEpoch: Long = LocalDate.now().toEpochDay()): Flow<List<HabitProgress>> {
@@ -157,13 +163,13 @@ class HabitRepository(private val db: AppDatabase) {
     suspend fun archiveHabit(habitId: String, archived: Boolean) {
         val habit = dao.get(habitId) ?: return
         dao.upsert(habit.copy(archived = archived))
-        if (archived) onHabitCompleted?.invoke(habitId)
+        if (archived) onHabitRemoved?.invoke(habitId)
         changed()
     }
 
     suspend fun deleteHabit(habitId: String) {
         dao.delete(habitId)
-        onHabitCompleted?.invoke(habitId)
+        onHabitRemoved?.invoke(habitId)
         changed()
     }
 

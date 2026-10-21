@@ -85,6 +85,10 @@ class JournalApp : Application() {
         c.habits.onHabitCompleted = { habitId ->
             c.habitReminders.dismissNotification(habitId)
         }
+        c.habits.onHabitRemoved = { habitId ->
+            c.habitReminders.cancel(habitId)
+            c.habitReminders.dismissNotification(habitId)
+        }
 
         c.appScope.launch {
             c.repo.ensureDefaults()

@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +69,7 @@ import com.naryzach.journal.data.db.HabitEntity
 import com.naryzach.journal.data.db.HabitRecordEntity
 import com.naryzach.journal.data.db.HabitType
 import com.naryzach.journal.ui.components.AppCard
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -103,7 +105,7 @@ fun HabitDetailSheet(
     val isTodayCompleted = todayEpoch in completedRecords
     val isTodayScheduled = HabitRepository.isScheduledOn(habit, todayEpoch)
     val streakStatus = when {
-        isTodayCompleted -> "Protected today 🔥"
+        isTodayCompleted -> "Completed today"
         isTodayScheduled -> "Scheduled today"
         else -> "Rest day"
     }
@@ -223,16 +225,20 @@ fun HabitDetailSheet(
                         }
                     }
                     val context = LocalContext.current
-                    var sentToast by remember { mutableStateOf(false) }
+                    // true = shown, false = the phone isn't letting this app show notifications, null = not tried
+                    var testShown by remember { mutableStateOf<Boolean?>(null) }
+                    LaunchedEffect(testShown) { if (testShown != null) { delay(2500); testShown = null } }
                     Button(
                         onClick = {
                             val app = context.applicationContext as? JournalApp
-                            app?.container?.habitReminders?.postNotification(habit)
-                            sentToast = true
+                            testShown = app?.container?.habitReminders?.postNotification(habit) ?: false
                         },
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     ) {
-                        Text(if (sentToast) "Sent!" else "Test alert", style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            when (testShown) { true -> "Sent!"; false -> "Notifications off"; null -> "Test alert" },
+                            style = MaterialTheme.typography.labelSmall,
+                        )
                     }
                 }
             }
@@ -248,7 +254,6 @@ fun HabitDetailSheet(
                         value = "${progress.currentStreak}",
                         unit = if (progress.currentStreak == 1) "day" else "days",
                         subtitle = streakStatus,
-                        icon = "🔥",
                         modifier = Modifier.weight(1f),
                     )
                     StatCard(
@@ -256,7 +261,6 @@ fun HabitDetailSheet(
                         value = "${progress.bestStreak}",
                         unit = if (progress.bestStreak == 1) "day" else "days",
                         subtitle = "All-time record",
-                        icon = "🏆",
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -269,7 +273,6 @@ fun HabitDetailSheet(
                         value = "${(progress.completionRate30Days * 100).toInt()}%",
                         unit = "consistency",
                         subtitle = "Last 30 days",
-                        icon = "📈",
                         modifier = Modifier.weight(1f),
                     )
                     StatCard(
@@ -277,7 +280,6 @@ fun HabitDetailSheet(
                         value = "$totalCompletions",
                         unit = if (totalCompletions == 1) "time" else "times",
                         subtitle = "All-time history",
-                        icon = "✅",
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -300,21 +302,18 @@ fun HabitDetailSheet(
                                 title = "Total Logged",
                                 value = formatVal(totalVolume),
                                 unit = habit.unit,
-                                icon = "🎯",
                                 modifier = Modifier.weight(1f),
                             )
                             StatCard(
                                 title = "Daily Average",
                                 value = formatVal(averagePerActiveDay),
                                 unit = "${habit.unit}/day",
-                                icon = "📊",
                                 modifier = Modifier.weight(1f),
                             )
                             StatCard(
                                 title = "Best Day",
                                 value = formatVal(maxDayValue),
                                 unit = habit.unit,
-                                icon = "⚡",
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -333,7 +332,7 @@ fun HabitDetailSheet(
                         Text("Weekly Pattern", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                         peakWeekday?.let {
                             if (it.count > 0) {
-                                Text("⭐ Best: ${it.name}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                Text("Best: ${it.name}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -565,9 +564,9 @@ fun HabitDetailSheet(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         if (habit.type == HabitType.NUMERIC) {
-                            "💡 Tap any date to edit quantity & notes • Long-press for details"
+                            "Tap any date to edit quantity & notes • Long-press for details"
                         } else {
-                            "💡 Tap any date to toggle completion • Long-press for notes"
+                            "Tap any date to toggle completion • Long-press for notes"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -777,7 +776,7 @@ private fun HabitDayEditorDialog(
                                 softWrap = false,
                             )
                             Text(
-                                if (isGoalMet) "Goal met! 🎉" else "${(progressFraction * 100).toInt()}%",
+                                if (isGoalMet) "Goal met!" else "${(progressFraction * 100).toInt()}%",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isGoalMet) habitColor else MaterialTheme.colorScheme.primary,
@@ -977,24 +976,56 @@ private fun StatCard(
     value: String,
     unit: String,
     subtitle: String? = null,
-    icon: String,
     modifier: Modifier = Modifier,
 ) {
     AppCard(modifier = modifier, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(
-            Modifier.padding(12.dp),
+            Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(icon, fontSize = 20.sp)
-            Spacer(Modifier.height(4.dp))
-            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-            Text(unit, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+            Text(
+                value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+                maxLines = 1,
+                softWrap = false,
+            )
+            Text(
+                unit,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+                maxLines = 1,
+                softWrap = false,
+            )
             subtitle?.let {
                 Spacer(Modifier.height(2.dp))
-                Text(it, style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, color = MaterialTheme.colorScheme.outline, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.outline,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
             Spacer(Modifier.height(2.dp))
-            Text(title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+            Text(
+                title,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+                maxLines = 1,
+                softWrap = false,
+            )
         }
     }
 }

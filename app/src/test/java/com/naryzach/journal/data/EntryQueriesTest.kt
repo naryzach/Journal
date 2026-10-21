@@ -52,11 +52,17 @@ class EntryQueriesTest {
         assertEquals(100L, a[2])
         assertEquals(200L, a[3])
         assertEquals("walk", a[4])
-        assertEquals(listOf("%rain%", "%rain%", "%rain%", "%rain%"), a.drop(5))
+        assertEquals(listOf("%rain%", "%rain%", "%rain%", "%rain%", "%rain%"), a.drop(5))
         assertEquals(q.sql.count { it == '?' }, a.size)
         assertTrue(q.sql.contains("e.mood IN (4,5)"))
         assertTrue(q.sql.contains("e.starred = 1"))
         assertTrue(q.sql.contains("a.kind = 0"))
+    }
+
+    @Test fun filter_by_people() {
+        val q = EntryQueries.list(EntryFilter(people = setOf("Alice", "Bob")))
+        assertTrue(q.sql.contains("entry_people"))
+        assertEquals(listOf("Alice", "Bob"), args(q))
     }
 
     @Test fun every_word_must_match() {

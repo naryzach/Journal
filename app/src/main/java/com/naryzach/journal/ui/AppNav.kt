@@ -51,6 +51,8 @@ import com.naryzach.journal.ui.more.JournalsScreen
 import com.naryzach.journal.ui.more.MoreScreen
 import com.naryzach.journal.ui.more.ReminderScreen
 import com.naryzach.journal.ui.more.SecurityScreen
+import com.naryzach.journal.ui.more.PeopleScreen
+import com.naryzach.journal.ui.more.PersonFilterScreen
 import com.naryzach.journal.ui.more.TagEntriesScreen
 import com.naryzach.journal.ui.more.TagsScreen
 import com.naryzach.journal.ui.more.TemplatesScreen
@@ -71,9 +73,11 @@ private const val ENTRY = "entry/{id}"
 private const val EDIT = "edit/{id}?journal={journal}&day={day}&prompt={prompt}&template={template}&shared={shared}"
 private const val PHOTOS = "photos/{id}/{index}"
 private const val TAG = "tag/{tag}"
+private const val PERSON = "person/{person}"
 
 private fun NavHostController.openEntry(id: String) = navigate("entry/${Uri.encode(id)}")
 private fun NavHostController.openTag(tag: String) = navigate("tag/${Uri.encode(tag)}")
+private fun NavHostController.openPerson(person: String) = navigate("person/${Uri.encode(person)}")
 
 private fun NavHostController.editEntry(id: String) = navigate("edit/${Uri.encode(id)}") { launchSingleTop = true }
 
@@ -214,7 +218,7 @@ fun AppNav() {
                 EntryScreen(
                     id, onBack = { nav.popBackStack() }, onEdit = nav::editEntry,
                     onOpenPhoto = { e, i -> nav.navigate("photos/${Uri.encode(e)}/$i") },
-                    onOpenTag = nav::openTag, onOpenEntry = nav::openEntry,
+                    onOpenTag = nav::openTag, onOpenPerson = nav::openPerson, onOpenEntry = nav::openEntry,
                 )
             }
             composable(
@@ -245,8 +249,12 @@ fun AppNav() {
             composable(TAG, arguments = listOf(navArgument("tag") { type = NavType.StringType })) { entry ->
                 TagEntriesScreen(Uri.decode(entry.arguments?.getString("tag").orEmpty()), onBack = { nav.popBackStack() }, onOpenEntry = nav::openEntry)
             }
+            composable(PERSON, arguments = listOf(navArgument("person") { type = NavType.StringType })) { entry ->
+                PersonFilterScreen(Uri.decode(entry.arguments?.getString("person").orEmpty()), onBack = { nav.popBackStack() }, onOpenEntry = nav::openEntry)
+            }
 
             composable("settings/journals") { JournalsScreen(onBack = { nav.popBackStack() }) }
+            composable("settings/people") { PeopleScreen(onBack = { nav.popBackStack() }, onOpenPerson = nav::openPerson) }
             composable("settings/tags") { TagsScreen(onBack = { nav.popBackStack() }, onOpenTag = nav::openTag) }
             composable("settings/templates") { TemplatesScreen(onBack = { nav.popBackStack() }, onUse = { id -> nav.newEntry(template = id) }) }
             composable("settings/reminder") { ReminderScreen(onBack = { nav.popBackStack() }) }
