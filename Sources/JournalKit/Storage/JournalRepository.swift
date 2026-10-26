@@ -62,7 +62,7 @@ public final class JournalRepository: @unchecked Sendable {
         let decoder = JSONDecoder()
         if let payload = try? decoder.decode(JournalDatabasePayload.self, from: data) {
             self.notebooks = payload.notebooks.isEmpty ? Self.defaultNotebooks() : payload.notebooks
-            self.entries = payload.entries
+            self.entries = payload.entries.isEmpty ? Self.defaultEntries() : payload.entries
             self.habits = payload.habits.isEmpty ? Self.defaultHabits() : payload.habits
             self.habitRecords = payload.habitRecords
             self.templates = payload.templates.isEmpty ? Self.defaultTemplates() : payload.templates
@@ -75,8 +75,52 @@ public final class JournalRepository: @unchecked Sendable {
         self.activeNotebookId = self.notebooks.first?.id
         self.habits = Self.defaultHabits()
         self.templates = Self.defaultTemplates()
-        self.entries = []
+        self.entries = Self.defaultEntries()
         self.habitRecords = []
+    }
+
+    public static func defaultEntries() -> [JournalEntry] {
+        let now = Date()
+        let day1 = now.addingTimeInterval(-2 * 86400)
+        let day2 = now.addingTimeInterval(-1 * 86400)
+        let day3 = now
+
+        let e1 = JournalEntry(
+            journalId: "personal",
+            title: "Morning hike & fresh air",
+            body: "Woke up early and headed up the ridge trail. The air was crisp and clear. Feeling grateful for quiet mornings.",
+            createdAt: Int64(day1.timeIntervalSince1970 * 1000),
+            dayEpoch: Int64(day1.timeIntervalSince1970 / 86400),
+            mood: .great,
+            starred: true,
+            wordCount: 24,
+            placeName: "Mountain Ridge",
+            tags: ["nature", "gratitude"]
+        )
+        let e2 = JournalEntry(
+            journalId: "work",
+            title: "Sprint milestone complete",
+            body: "Shipped the new Swift iOS client release ahead of schedule. Great pair programming session today.",
+            createdAt: Int64(day2.timeIntervalSince1970 * 1000),
+            dayEpoch: Int64(day2.timeIntervalSince1970 / 86400),
+            mood: .good,
+            starred: false,
+            wordCount: 18,
+            placeName: "Homelab Office",
+            tags: ["development", "milestone"]
+        )
+        let e3 = JournalEntry(
+            journalId: "personal",
+            title: "Evening reflections",
+            body: "A relaxing evening reading by the fire. Meditated for 15 minutes before winding down.",
+            createdAt: Int64(day3.timeIntervalSince1970 * 1000),
+            dayEpoch: Int64(day3.timeIntervalSince1970 / 86400),
+            mood: .great,
+            starred: false,
+            wordCount: 16,
+            tags: ["mindfulness", "reading"]
+        )
+        return [e3, e2, e1]
     }
 
     public static func defaultNotebooks() -> [JournalNotebook] {
