@@ -3,6 +3,15 @@
 A private journaling app for Android (Kotlin, Jetpack Compose, Room). Entries live on the phone; you choose whether copies
 also go to a **NAS**, to a **cloud drive**, or both, optionally encrypted with your own passphrase.
 
+<p>
+  <img src="docs/play-store/screenshots/01-timeline.png" alt="Timeline" width="200">
+  <img src="docs/play-store/screenshots/05-editor.png" alt="Editor" width="200">
+  <img src="docs/play-store/screenshots/05-entry-detail.png" alt="Entry detail" width="200">
+  <img src="docs/play-store/screenshots/02-calendar.png" alt="Calendar" width="200">
+  <img src="docs/play-store/screenshots/03-habits.png" alt="Habits" width="200">
+  <img src="docs/play-store/screenshots/04-insights.png" alt="Insights" width="200">
+</p>
+
 ## What it does
 
 - **Writing**: Markdown with a formatting bar (bold, italic, headings, bullet / numbered / check lists, quotes, links), live
@@ -13,6 +22,7 @@ also go to a **NAS**, to a **cloud drive**, or both, optionally encrypted with y
 - **Finding things**: timeline grouped by month, search (every word must match, "quoted phrases" stay together), filters by
   tag, mood, favourites, photos and date range, several journals with colours, "On this day", calendar with a heat shade per
   day, trash with 30-day recovery.
+- **Habits**: daily or specific-day habits with a streak counter and an optional reminder time; Loop Habits exports can be imported.
 - **Insights**: current and longest streak, a 22-week writing heat map, mood over time, when you write, top tags.
 - **Privacy**: app lock (phone biometrics / screen lock, or a separate PIN with throttling), "hide in the app switcher",
   Android's own cloud backup switched off for the app, reminder notifications that never show journal content.
@@ -42,11 +52,12 @@ Backup file layout (a zip): `manifest.json`, `journals.json`, `templates.json`, 
 ## Build and test
 
 ```
-set JAVA_HOME=C:\Users\ryang\.jdks\jbr-21.0.11
 gradlew.bat :app:testDebugUnitTest :app:assembleRelease :app:assembleDebug
 ```
 
-91 unit tests (Markdown, editing operations, crypto, PIN hashing, insights, reminders, search SQL, import / export formats,
+Use JDK 21 (set `JAVA_HOME` if it is not the default). On Linux or macOS run `sh ./gradlew` instead of `gradlew.bat`.
+
+130 unit tests (Markdown, editing operations, crypto, PIN hashing, insights, reminders, search SQL, import / export formats,
 Day One, WebDAV against a mock server). The release APK is signed with the debug key; `Journal.apk` / `Journal-debug.apk`
 (git-ignored) are copies in the project root. Debug builds install next to the release build as "Journal (debug)".
 
