@@ -6,7 +6,7 @@ Native Swift / SwiftUI journaling app for iOS, replicated faithfully from Journa
 - **Calendar**: Graphical month view highlighting writing activity and days with entries.
 - **Habits Tracker**: Track daily habits with completion checkboxes and streak counts.
 - **Insights & Analytics**: Visual mood distribution chart (Swift Charts), writing streaks, word counts, and top tags.
-- **Notebooks & Templates**: Organize entries by notebook (Personal, Work, Ideas) with preloaded reflection templates.
+- **Notebooks & Templates**: Organize entries by notebook (Personal, Work, Ideas & Dreams) with preloaded reflection templates.
 
 ## Building & Testing
 
