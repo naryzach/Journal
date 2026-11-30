@@ -107,6 +107,8 @@ class ReminderReceiver : BroadcastReceiver() {
 /** Re-arms both writing prompts and habit reminders after a reboot, app update, or clock change. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // The receiver has to be exported to hear the system, which also lets any app send it an intent: only the real broadcasts count.
+        if (intent.action !in SYSTEM_ACTIONS) return
         val app = context.applicationContext as? JournalApp ?: return
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.Default).launch {
@@ -118,6 +120,16 @@ class BootReceiver : BroadcastReceiver() {
                 pendingResult.finish()
             }
         }
+    }
+
+    private companion object {
+        /** The same four actions the manifest registers this receiver for. */
+        val SYSTEM_ACTIONS = setOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_TIME_CHANGED,
+        )
     }
 }
 
