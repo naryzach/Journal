@@ -16,3 +16,10 @@
 
 .kotlin
 /.gradle
+
+# Never commit signing material, local config, build outputs or local data
+keystore.properties
+*.hprof
+*.db
+/dist/
+/seed.zip

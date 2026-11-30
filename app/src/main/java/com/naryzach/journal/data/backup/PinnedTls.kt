@@ -2,15 +2,19 @@ package com.naryzach.journal.data.backup
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import okhttp3.internal.tls.OkHostnameVerifier
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.security.MessageDigest
 import java.security.KeyStore
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
-import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
@@ -55,24 +59,46 @@ object PinnedTls {
 
     /**
      * Connects to [url] and reports the server's leaf certificate fingerprint so the user can decide whether to trust it.
-     * Sends no credentials and no data - it only looks at the TLS handshake.
+     *
+     * It only performs the TLS handshake: no HTTP request, no credentials, no data. The trust manager used here can never
+     * accept a certificate - it notes the one the server presents and then rejects it, so the handshake always ends in an
+     * error that is deliberately ignored. (An empty "trust everything" manager would work too, but it is exactly the
+     * pattern that security scanners, including Google Play's, treat as unsafe.)
      */
     suspend fun fetchFingerprint(url: String): String = withContext(Dispatchers.IO) {
-        val trustAll = object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
-            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
-            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        val parsed = url.toHttpUrlOrNull()
+        if (parsed == null || !parsed.isHttps) throw BackupException("That address isn't using HTTPS, so there is no certificate to trust.")
+
+        val inspector = CertificateInspector()
+        val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(inspector), null) }
+        val plain = Socket()
+        try {
+            plain.connect(InetSocketAddress(parsed.host, parsed.port), 10_000)
+            plain.soTimeout = 10_000
+            val ssl = context.socketFactory.createSocket(plain, parsed.host, parsed.port, true) as SSLSocket
+            try {
+                ssl.startHandshake()
+            } catch (_: SSLException) {
+                // expected: the inspector always rejects, after recording the certificate
+            }
+        } catch (e: IOException) {
+            if (inspector.leaf == null) throw BackupException("Couldn't reach that address to read its certificate (${e.message ?: "connection failed"}).")
+        } finally {
+            runCatching { plain.close() }
         }
-        val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(trustAll), null) }
-        val client = OkHttpClient.Builder()
-            .sslSocketFactory(context.socketFactory, trustAll)
-            .hostnameVerifier { _, _ -> true }
-            .connectTimeout(10, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS)
-            .build()
-        client.newCall(Request.Builder().url(url).head().build()).execute().use { response ->
-            val leaf = response.handshake?.peerCertificates?.firstOrNull() as? X509Certificate
-                ?: throw BackupException("That address isn't using HTTPS, so there is no certificate to trust.")
-            fingerprint(leaf)
+        fingerprint(inspector.leaf ?: throw BackupException("The server didn't present a certificate."))
+    }
+
+    /** Records the server's certificate and then refuses it. It never trusts anything. */
+    private class CertificateInspector : X509TrustManager {
+        @Volatile var leaf: X509Certificate? = null
+        override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {
+            throw CertificateException("Client certificates are not used.")
         }
+        override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+            leaf = chain.firstOrNull()
+            throw CertificateException("Inspecting the certificate only; the connection is not trusted.")
+        }
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
     }
 }
