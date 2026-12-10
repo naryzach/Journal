@@ -20,7 +20,7 @@ also go to a **NAS**, to a **cloud drive**, or both, optionally encrypted with y
 - **Media**: photos from the picker or camera (shrunk to ~0.4 MB, rotated upright), voice notes, optional location with an
   optional weather lookup (Open-Meteo, off by default). Photo viewer with pinch-zoom.
 - **Finding things**: timeline grouped by month, search (every word must match, "quoted phrases" stay together), filters by
-  tag, mood, favourites, photos and date range, several journals with colours, "On this day", calendar with a heat shade per
+  tag, mood, favorites, photos and date range, several journals with colors, "On this day", calendar with a heat shade per
   day, trash with 30-day recovery.
 - **Habits**: daily or specific-day habits with a streak counter and an optional reminder time; Loop Habits exports can be imported.
 - **Insights**: current and longest streak, a 22-week writing heat map, mood over time, when you write, top tags.
@@ -42,7 +42,7 @@ Two independent destinations, either or both:
 
 Options: automatic (soon after writing = 5 minutes after the first change, daily, weekly), Wi-Fi only, keep the newest N,
 include photos and voice notes, **encrypt with a passphrase** (AES-256-GCM, PBKDF2-SHA256, 64 KiB authenticated chunks).
-Every backup is read back and checked before it is uploaded, and the size is checked at the destination afterwards. A
+Every backup is read back and checked before it is uploaded, and the size is checked at the destination afterward. A
 scheduled run is skipped when nothing changed since that destination's last good copy. Restore merges (newer entry wins)
 or replaces, in one database transaction.
 

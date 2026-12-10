@@ -10,7 +10,7 @@ import androidx.room.PrimaryKey
 data class JournalEntity(
     @PrimaryKey val id: String,
     val name: String,
-    /** ARGB colour used for the journal's chip and calendar dots. */
+    /** ARGB color used for the journal's chip and calendar dots. */
     val color: Int,
     val sortOrder: Int,
     val createdAt: Long,

@@ -184,7 +184,7 @@ class HabitRepository(private val db: AppDatabase) {
             0xFFC2185B.toInt(), // Pink
             0xFF00838F.toInt(), // Teal
             0xFFD84315.toInt(), // Deep orange
-            0xFF455A64.toInt(), // Blue grey
+            0xFF455A64.toInt(), // Blue gray
             0xFFF9A825.toInt(), // Amber
         )
 

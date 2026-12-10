@@ -114,7 +114,7 @@ class DayOneImportTest {
     ]}
     """.trimIndent()
 
-    @Test fun recognises_day_one_json() {
+    @Test fun recognizes_day_one_json() {
         assertTrue(DayOneImport.looksLikeDayOne(sample))
         assertFalse(DayOneImport.looksLikeDayOne("{\"hello\": 1}"))
     }
@@ -160,7 +160,7 @@ class PromptsAndTagsTest {
         repeat(50) { assertFalse(Prompts.random(current) == current) }
     }
 
-    @Test fun tag_names_are_normalised() {
+    @Test fun tag_names_are_normalized() {
         assertEquals("good-day", TagNames.normalize("  #Good Day  "))
         assertEquals("", TagNames.normalize("#"))
         assertEquals(listOf("a", "b-c"), TagNames.parse("A, #b c; a\n"))

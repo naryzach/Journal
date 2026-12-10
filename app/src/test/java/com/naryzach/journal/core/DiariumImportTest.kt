@@ -18,7 +18,7 @@ class DiariumImportTest {
         assertEquals(7 * 3_600_000L, la - utc)
     }
 
-    @Test fun ids_are_stable_and_the_sqlite_header_is_recognised() {
+    @Test fun ids_are_stable_and_the_sqlite_header_is_recognized() {
         assertEquals("diarium-635752430792095661", DiariumImport.entryId(635752430792095661L))
         assertTrue(DiariumImport.isSqlite("SQLite format 3\u0000abc".toByteArray()))
         assertFalse(DiariumImport.isSqlite("PK\u0003\u0004".toByteArray()))

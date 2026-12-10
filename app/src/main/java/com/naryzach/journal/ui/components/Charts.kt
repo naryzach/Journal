@@ -126,7 +126,7 @@ fun MoodLineChart(points: List<MoodPoint>, fromDay: Long, toDay: Long, modifier:
     }
 }
 
-/** A labelled horizontal bar: for top tags, journals and so on. */
+/** A labeled horizontal bar: for top tags, journals and so on. */
 @Composable
 fun HBar(label: String, value: Int, max: Int, valueText: String, color: Color, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -138,7 +138,7 @@ fun HBar(label: String, value: Int, max: Int, valueText: String, color: Color, m
     }
 }
 
-/** Vertical bars with a label under each; the tallest is drawn in the strong colour. */
+/** Vertical bars with a label under each; the tallest is drawn in the strong color. */
 @Composable
 fun ColumnBars(labels: List<String>, values: List<Int>, modifier: Modifier = Modifier, barHeight: Dp = 84.dp) {
     val max = values.maxOrNull()?.coerceAtLeast(1) ?: 1

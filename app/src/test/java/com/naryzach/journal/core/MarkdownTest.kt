@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MarkdownTest {
-    @Test fun blocks_are_recognised() {
+    @Test fun blocks_are_recognized() {
         val md = "# Title\nplain line\n- bullet\n  - nested\n1. first\n- [ ] todo\n- [x] done\n> quoted\n---\n\n```\ncode here\n```"
         val b = Md.parse(md)
         assertEquals(

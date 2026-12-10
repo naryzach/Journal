@@ -35,7 +35,7 @@ class TimelineViewModel(private val c: AppContainer) : ViewModel() {
     private val queryFlow = MutableStateFlow("")
     var searching by mutableStateOf(false)
 
-    /** Tag / mood / favourite / photo / date filters from the filter sheet (journal and text are added separately). */
+    /** Tag / mood / favorite / photo / date filters from the filter sheet (journal and text are added separately). */
     val sheetFilter = MutableStateFlow(EntryFilter())
 
     val selected = MutableStateFlow<Set<String>>(emptySet())

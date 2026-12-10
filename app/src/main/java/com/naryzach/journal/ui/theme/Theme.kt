@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 import com.naryzach.journal.data.settings.AppSettings
 import com.naryzach.journal.data.settings.ThemeMode
 
-/** Colours that aren't part of the Material scheme. */
+/** Colors that aren't part of the Material scheme. */
 data class ExtraColors(
     /** Index 0 unused; 1 = awful ... 5 = great. */
     val mood: List<Color>,

@@ -321,7 +321,7 @@ class JournalRepository(private val db: AppDatabase, val media: MediaFiles) {
     }
 
     companion object {
-        /** Calm colours for journals. */
+        /** Calm colors for journals. */
         val JOURNAL_COLORS = listOf(
             0xFF3F7D6B.toInt(), 0xFFC8643B.toInt(), 0xFF4F6FA8.toInt(), 0xFF8E5BA8.toInt(),
             0xFFB8892B.toInt(), 0xFFB04A63.toInt(), 0xFF3F8F9A.toInt(), 0xFF6B7A3A.toInt(),

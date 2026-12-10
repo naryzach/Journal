@@ -80,7 +80,7 @@ object Md {
     fun inline(text: String): List<Span> {
         val out = ArrayList<Span>()
         inlineInto(text, Span(""), out)
-        // merge neighbours with identical styling
+        // merge neighbors with identical styling
         val merged = ArrayList<Span>()
         for (s in out) {
             val last = merged.lastOrNull()
