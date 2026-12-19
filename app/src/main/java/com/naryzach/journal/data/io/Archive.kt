@@ -94,6 +94,7 @@ data class HabitDto(
     val archived: Boolean = false,
     val sortOrder: Int = 0,
     val createdAt: Long = 0,
+    val journalLinked: Boolean = false,
 )
 
 @Serializable

@@ -1,12 +1,20 @@
 package com.naryzach.journal.data
 
+import com.naryzach.journal.core.JournalDay
+import com.naryzach.journal.core.JournalHabit
+import com.naryzach.journal.core.JournalHabitAction
 import com.naryzach.journal.data.db.AppDatabase
 import com.naryzach.journal.data.db.FrequencyType
 import com.naryzach.journal.data.db.HabitEntity
 import com.naryzach.journal.data.db.HabitRecordEntity
 import com.naryzach.journal.data.db.HabitType
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.DayOfWeek
 import java.time.LocalDate
 
@@ -158,6 +166,54 @@ class HabitRepository(private val db: AppDatabase) {
     suspend fun saveHabit(habit: HabitEntity) {
         dao.upsert(habit)
         changed()
+        // a habit that was just linked to journaling picks up whatever was already written today
+        if (habit.journalLinked && !habit.archived) syncJournal(listOf(LocalDate.now().toEpochDay()))
+    }
+
+    // ---- Journaling ---------------------------------------------------------------------------------
+
+    private val syncMutex = Mutex()
+    private val _journalCompleted = MutableSharedFlow<HabitEntity>(extraBufferCapacity = 8)
+
+    /** A journal-linked habit just became complete for today because of what was written. The editor shows a short note. */
+    val journalCompleted: SharedFlow<HabitEntity> = _journalCompleted.asSharedFlow()
+
+    /** Records only the changes that don't touch the habits' reminders; the backup should still hear about them. */
+    var onJournalSynced: (() -> Unit)? = null
+
+    /**
+     * Brings every active journal-linked habit up to date with the journaling done on [days] (the days whose entries just changed).
+     * See [JournalHabit] for what each kind of habit does. Safe to call often: it writes only when a record would actually change.
+     */
+    suspend fun syncJournal(days: Collection<Long>, today: Long = LocalDate.now().toEpochDay()) = syncMutex.withLock {
+        val linked = dao.activeHabits().filter { it.journalLinked }
+        if (linked.isEmpty() || days.isEmpty()) return@withLock
+        var wrote = false
+        val completedToday = mutableListOf<HabitEntity>()
+        for (day in days.distinct()) {
+            val totals = db.entryDao().journalTotals(day)
+            val journaled = JournalDay(totals.entries, totals.words)
+            val records = dao.recordsForDay(day).associateBy { it.habitId }
+            for (habit in linked) {
+                val existing = records[habit.id]
+                when (val action = JournalHabit.plan(habit, existing, journaled, mayLower = day >= today)) {
+                    JournalHabitAction.Keep -> Unit
+                    JournalHabitAction.Remove -> { dao.deleteRecord(habit.id, day); wrote = true }
+                    is JournalHabitAction.Write -> {
+                        dao.upsertRecord(
+                            HabitRecordEntity(habit.id, day, action.value, action.completed, existing?.notes.orEmpty(), System.currentTimeMillis())
+                        )
+                        wrote = true
+                        if (action.completed && existing?.completed != true) {
+                            onHabitCompleted?.invoke(habit.id)
+                            if (day == today) completedToday += habit
+                        }
+                    }
+                }
+            }
+        }
+        if (wrote) onJournalSynced?.invoke()
+        completedToday.forEach { _journalCompleted.tryEmit(it) }
     }
 
     suspend fun archiveHabit(habitId: String, archived: Boolean) {

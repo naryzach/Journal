@@ -108,6 +108,10 @@ class JournalRepository(private val db: AppDatabase, val media: MediaFiles) {
     var onChanged: (() -> Unit)? = null
     private fun changed() { onChanged?.invoke() }
 
+    /** Called with the days (epoch days) whose entries were just written, trashed, restored or removed: journal-linked habits follow them. */
+    var onDaysTouched: ((Set<Long>) -> Unit)? = null
+    private fun touched(vararg days: Long?) { onDaysTouched?.invoke(days.filterNotNull().toSet()) }
+
     val journals: Flow<List<JournalEntity>> = journalsDao.observeAll()
     val journalCounts: Flow<List<JournalCount>> = journalsDao.observeCounts()
     val tagCounts: Flow<List<TagCount>> = tagsDao.observeCounts()
@@ -152,6 +156,7 @@ class JournalRepository(private val db: AppDatabase, val media: MediaFiles) {
         val people = d.people.map(TagNames::normalize).filter { it.isNotEmpty() }.distinct()
         val previous = attachments.of(d.id)
         val keep = d.attachments.map { it.id }
+        val dayBefore = entries.dayOf(d.id) // the entry may have been moved to another date
         db.withTransaction {
             entries.upsert(
                 EntryEntity(
@@ -170,17 +175,29 @@ class JournalRepository(private val db: AppDatabase, val media: MediaFiles) {
         }
         previous.filter { it.id !in keep }.forEach { media.delete(it.fileName) }
         changed()
+        touched(at.toLocalDate().toEpochDay(), dayBefore)
     }
 
-    suspend fun trash(ids: List<String>, now: Long = System.currentTimeMillis()) { if (ids.isNotEmpty()) { entries.trash(ids, now); changed() } }
-    suspend fun restore(ids: List<String>, now: Long = System.currentTimeMillis()) { if (ids.isNotEmpty()) { entries.restore(ids, now); changed() } }
+    suspend fun trash(ids: List<String>, now: Long = System.currentTimeMillis()) {
+        if (ids.isEmpty()) return
+        val days = entries.daysOf(ids)
+        entries.trash(ids, now); changed(); touched(*days.toTypedArray())
+    }
+
+    suspend fun restore(ids: List<String>, now: Long = System.currentTimeMillis()) {
+        if (ids.isEmpty()) return
+        val days = entries.daysOf(ids)
+        entries.restore(ids, now); changed(); touched(*days.toTypedArray())
+    }
 
     suspend fun deleteForever(ids: List<String>) {
         if (ids.isEmpty()) return
         val files = attachments.fileNamesOf(ids)
+        val days = entries.daysOf(ids)
         entries.deleteForever(ids)
         files.forEach(media::delete)
         changed()
+        touched(*days.toTypedArray())
     }
 
     suspend fun emptyTrash() = deleteForever(entries.trashedIds())
@@ -197,7 +214,10 @@ class JournalRepository(private val db: AppDatabase, val media: MediaFiles) {
     suspend fun move(ids: List<String>, journalId: String) { if (ids.isNotEmpty()) { entries.move(ids, journalId, System.currentTimeMillis()); changed() } }
 
     /** Changes the body of an entry in place (ticking a task in the reading view). */
-    suspend fun setBody(id: String, body: String) { entries.setBody(id, body, Md.wordCount(body), System.currentTimeMillis()); changed() }
+    suspend fun setBody(id: String, body: String) {
+        entries.setBody(id, body, Md.wordCount(body), System.currentTimeMillis()); changed()
+        entries.dayOf(id)?.let { touched(it) }
+    }
 
     /** A copy of [id] dated now, with its own copies of the photos and voice notes. */
     suspend fun duplicate(id: String): String? {

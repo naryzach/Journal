@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AttachmentEntity::class, TemplateEntity::class,
         HabitEntity::class, HabitRecordEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -88,9 +88,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** Habits can be linked to journaling (checked off, or counted in words, by the entries written that day). */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `habits` ADD COLUMN `journalLinked` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "journal.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

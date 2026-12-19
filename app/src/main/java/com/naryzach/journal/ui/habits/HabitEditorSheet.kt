@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Button
@@ -90,6 +91,16 @@ fun HabitEditorSheet(
     var type by remember { mutableIntStateOf(habit?.type ?: HabitType.YES_NO) }
     var targetValueText by remember { mutableStateOf(habit?.targetValue?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "8") }
     var unit by remember { mutableStateOf(habit?.unit.orEmpty()) }
+
+    // Filled in from the journal: checked off by writing an entry (yes/no) or counted in words (numeric)
+    var journalLinked by remember { mutableStateOf(habit?.journalLinked ?: false) }
+    fun linkToJournal(on: Boolean) {
+        journalLinked = on
+        if (on && type == HabitType.NUMERIC) {
+            unit = "words"
+            if (habit == null && targetValueText == "8") targetValueText = "200" // 8 is the water-glasses default; a day's writing is more
+        }
+    }
 
     // Advanced / Collapsed options
     var showAdvanced by remember { mutableStateOf(habit != null && (habit.frequencyType != FrequencyType.EVERY_DAY || habit.description.isNotEmpty() || habit.reminderTime != null)) }
@@ -209,7 +220,7 @@ fun HabitEditorSheet(
                     selected = type == HabitType.NUMERIC,
                     onClick = {
                         type = HabitType.NUMERIC
-                        if (unit.isBlank()) unit = "times"
+                        if (journalLinked) linkToJournal(true) else if (unit.isBlank()) unit = "times"
                     },
                     label = { Text("Numeric Target", maxLines = 1, softWrap = false) },
                 )
@@ -224,21 +235,51 @@ fun HabitEditorSheet(
                     OutlinedTextField(
                         value = targetValueText,
                         onValueChange = { targetValueText = it },
-                        label = { Text("Daily target") },
-                        placeholder = { Text("8") },
+                        label = { Text(if (journalLinked) "Words per day" else "Daily target") },
+                        placeholder = { Text(if (journalLinked) "200" else "8") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
-                        value = unit,
+                        value = if (journalLinked) "words" else unit,
                         onValueChange = { unit = it },
                         label = { Text("Unit") },
                         placeholder = { Text("glasses, min, pages") },
                         singleLine = true,
+                        enabled = !journalLinked,
                         modifier = Modifier.weight(1.5f),
                     )
                 }
+            }
+
+            // Quiet link to the journal: no card, no heading, just one row
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { linkToJournal(!journalLinked) }
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    Icons.Filled.Edit, null, Modifier.size(20.dp),
+                    tint = if (journalLinked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Column(Modifier.weight(1f)) {
+                    Text("Fill in from my journaling")
+                    Text(
+                        when {
+                            !journalLinked -> "Let writing in the journal complete this habit for you"
+                            type == HabitType.NUMERIC -> "Counts the words you write each day toward the target"
+                            else -> "Checked off on any day you write an entry"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = journalLinked, onCheckedChange = { linkToJournal(it) })
             }
 
             // 5. Expandable / Collapsed Menu for Finer Resolution
@@ -485,7 +526,7 @@ fun HabitEditorSheet(
                             icon = icon,
                             type = type,
                             targetValue = target,
-                            unit = if (type == HabitType.NUMERIC) unit.trim() else "",
+                            unit = if (type == HabitType.NUMERIC) (if (journalLinked) "words" else unit.trim()) else "",
                             frequencyType = frequencyType,
                             daysOfWeek = if (frequencyType == FrequencyType.SPECIFIC_DAYS) daysOfWeek else 127,
                             targetDaysPerWeek = if (frequencyType == FrequencyType.DAYS_PER_WEEK) targetDaysPerWeek else 7,
@@ -493,6 +534,7 @@ fun HabitEditorSheet(
                             archived = habit?.archived ?: false,
                             sortOrder = habit?.sortOrder ?: 0,
                             createdAt = habit?.createdAt ?: System.currentTimeMillis(),
+                            journalLinked = journalLinked,
                         )
                         onSave(entity)
                     },

@@ -84,6 +84,11 @@ class EditorViewModel(
         private set
     var message by mutableStateOf<String?>(null)
 
+    /** A short line for the top bar when what was just written completed a habit that is linked to journaling. */
+    var habitNote by mutableStateOf<String?>(null)
+        private set
+    private var habitNoteJob: Job? = null
+
     /** Set while a voice note is being recorded: elapsed milliseconds, refreshed about every 200 ms. */
     var recordingMs by mutableLongStateOf(-1L)
         private set
@@ -105,6 +110,15 @@ class EditorViewModel(
     private val undo = UndoStack()
 
     init {
+        // a habit that is linked to journaling just became complete because of what is written here: say so once, quietly,
+        // in the top bar where "Saved" is (a snackbar would sit on top of the line being typed)
+        viewModelScope.launch {
+            c.habits.journalCompleted.collect { h ->
+                habitNote = "${h.icon.ifBlank { "✓" }} ${h.name} is done for today"
+                habitNoteJob?.cancel()
+                habitNoteJob = launch { delay(HABIT_NOTE_MS); habitNote = null }
+            }
+        }
         viewModelScope.launch {
             val settings = c.settings.current()
             if (!isNew) {
@@ -413,5 +427,6 @@ class EditorViewModel(
         const val NEW = "new"
         private const val AUTOSAVE_MS = 800L
         private const val UNDO_PAUSE_MS = 700L
+        private const val HABIT_NOTE_MS = 5000L
     }
 }

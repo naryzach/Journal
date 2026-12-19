@@ -160,6 +160,8 @@ data class HabitEntity(
     val archived: Boolean = false,
     val sortOrder: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
+    /** Filled in from the journal: a yes/no habit is checked off by writing an entry, a numeric one counts the words written that day. */
+    val journalLinked: Boolean = false,
 )
 
 @Entity(

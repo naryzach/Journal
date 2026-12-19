@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,8 +23,12 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -95,11 +100,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -129,9 +138,10 @@ import com.naryzach.journal.ui.components.appViewModel
 import com.naryzach.journal.ui.components.container
 import com.naryzach.journal.ui.components.moodColor
 import com.naryzach.journal.ui.theme.writing
+import kotlinx.coroutines.delay
 import java.time.Instant
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun EditorScreen(
     entryId: String,
@@ -220,13 +230,37 @@ fun EditorScreen(
     val journal = journals.firstOrNull { it.id == vm.journalId }
     val zone = vm.zone()
 
+    // ---- keeping the line being typed on screen -------------------------------------------------------------
+    // The body grows inside a scrolling column, and the keyboard covers the bottom of it. Compose does not reliably scroll
+    // that column to the cursor, so the text used to run on behind the keyboard. Follow the cursor explicitly.
+    val bringIntoView = remember { BringIntoViewRequester() }
+    var bodyLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var bodyFocused by remember { mutableStateOf(false) }
+    val lineHeightPx = with(LocalDensity.current) { bodyStyle.lineHeight.toPx() }
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    suspend fun revealCursor() {
+        val layout = bodyLayout ?: return
+        val at = vm.body.selection.end.coerceIn(0, layout.layoutInput.text.length)
+        val r = layout.getCursorRect(at)
+        // the cursor's line plus about a line of context under it, so the text never sits flush against the toolbar
+        bringIntoView.bringIntoView(Rect(r.left, r.top - lineHeightPx * 0.5f, r.right, r.bottom + lineHeightPx * 1.5f))
+    }
+    // typing, Enter, a tap, undo: the cursor moved or the text re-laid out
+    LaunchedEffect(vm.body.selection.end, bodyLayout, bodyFocused) { if (bodyFocused) revealCursor() }
+    // the keyboard opened or closed: wait for its animation to settle, then bring the cursor back into the smaller or larger area
+    LaunchedEffect(imeBottom) { if (bodyFocused) { delay(80); revealCursor() } }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
+                    val note = vm.habitNote
                     Text(
-                        when (vm.status) { SaveStatus.SAVED -> "Saved"; SaveStatus.DIRTY -> "Saving…"; SaveStatus.IDLE -> if (vm.isNew) "New entry" else "" },
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        note ?: when (vm.status) { SaveStatus.SAVED -> "Saved"; SaveStatus.DIRTY -> "Saving…"; SaveStatus.IDLE -> if (vm.isNew) "New entry" else "" },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (note != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (note != null) FontWeight.SemiBold else null,
+                        maxLines = 1,
                     )
                 },
                 navigationIcon = { IconButton({ vm.close(onClose) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Save and close") } },
@@ -332,7 +366,11 @@ fun EditorScreen(
             BasicTextField(
                 value = vm.body, onValueChange = vm::onBodyChange, textStyle = bodyStyle, cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 visualTransformation = highlight,
-                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 220.dp).focusRequester(bodyFocus),
+                onTextLayout = { bodyLayout = it },
+                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 220.dp)
+                    .bringIntoViewRequester(bringIntoView)
+                    .onFocusChanged { bodyFocused = it.isFocused }
+                    .focusRequester(bodyFocus),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 decorationBox = { inner ->
                     Box { if (vm.body.text.isEmpty()) Text("Write something…", style = bodyStyle.copy(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))); inner() }

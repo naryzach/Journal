@@ -40,6 +40,8 @@ interface JournalDao {
 
 data class JournalCount(val journalId: String, val count: Int)
 
+data class JournalTotals(val entries: Int, val words: Int)
+
 @Dao
 interface EntryDao {
     @Upsert
@@ -98,6 +100,19 @@ interface EntryDao {
 
     @Query("SELECT COUNT(*) FROM entries WHERE dayEpoch = :day AND deletedAt IS NULL")
     suspend fun countOnDay(day: Long): Int
+
+    /** What was journaled on [day]: entries with a word or an attachment in them, and the words across all of the day's entries. */
+    @Query(
+        "SELECT COUNT(*) AS entries, COALESCE(SUM(e.wordCount), 0) AS words FROM entries e WHERE e.dayEpoch = :day AND e.deletedAt IS NULL " +
+            "AND (e.wordCount > 0 OR EXISTS (SELECT 1 FROM attachments a WHERE a.entryId = e.id))"
+    )
+    suspend fun journalTotals(day: Long): JournalTotals
+
+    @Query("SELECT dayEpoch FROM entries WHERE id = :id")
+    suspend fun dayOf(id: String): Long?
+
+    @Query("SELECT DISTINCT dayEpoch FROM entries WHERE id IN (:ids)")
+    suspend fun daysOf(ids: List<String>): List<Long>
 
     @Query("SELECT * FROM entries ORDER BY createdAt, id LIMIT :limit OFFSET :offset")
     suspend fun page(limit: Int, offset: Int): List<EntryEntity>

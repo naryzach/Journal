@@ -198,7 +198,7 @@ class DataManager(
 
                 db.habitDao().all().map {
 
-                    HabitDto(it.id, it.name, it.description, it.color, it.icon, it.type, it.targetValue, it.unit, it.frequencyType, it.daysOfWeek, it.targetDaysPerWeek, it.reminderTime, it.archived, it.sortOrder, it.createdAt)
+                    HabitDto(it.id, it.name, it.description, it.color, it.icon, it.type, it.targetValue, it.unit, it.frequencyType, it.daysOfWeek, it.targetDaysPerWeek, it.reminderTime, it.archived, it.sortOrder, it.createdAt, it.journalLinked)
 
                 }))
 
@@ -700,7 +700,7 @@ class DataManager(
 
                             daysOfWeek = h.daysOfWeek, targetDaysPerWeek = h.targetDaysPerWeek, reminderTime = h.reminderTime,
 
-                            archived = h.archived, sortOrder = h.sortOrder, createdAt = h.createdAt,
+                            archived = h.archived, sortOrder = h.sortOrder, createdAt = h.createdAt, journalLinked = h.journalLinked,
 
                         )
 

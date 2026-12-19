@@ -173,6 +173,8 @@ fun postHabitNotification(context: Context, habit: HabitEntity, todayEpoch: Long
     val targetValStr = if (habit.targetValue % 1.0 == 0.0) habit.targetValue.toInt().toString() else habit.targetValue.toString()
     val text = when {
         habit.description.isNotBlank() -> habit.description
+        habit.journalLinked && habit.type == HabitType.NUMERIC -> "Write $targetValStr words in your journal today."
+        habit.journalLinked -> "Write in your journal today."
         habit.type == HabitType.NUMERIC -> "Daily target: $targetValStr ${habit.unit}".trim()
         else -> "Time to complete your habit!"
     }

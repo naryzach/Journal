@@ -78,6 +78,10 @@ class JournalApp : Application() {
         container = AppContainer(this)
         val c = container
         c.repo.onChanged = { c.backups.onDataChanged() }
+        // writing, deleting or restoring entries fills in (or takes back) the habits that are linked to journaling
+        // (a failure here must never take the app down: the habit just stays as it was)
+        c.repo.onDaysTouched = { days -> c.appScope.launch { runCatching { c.habits.syncJournal(days) } } }
+        c.habits.onJournalSynced = { c.backups.onDataChanged() }
         c.habits.onChanged = {
             c.backups.onDataChanged()
             c.appScope.launch { c.habitReminders.rescheduleAll() }
