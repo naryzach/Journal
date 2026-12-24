@@ -32,16 +32,25 @@ interface BackupDestination {
     suspend fun upload(name: String, file: File)
     suspend fun download(backup: RemoteBackup, target: File)
     suspend fun delete(backup: RemoteBackup)
+
+    /** Clears away what uploads that broke off have left behind. */
+    suspend fun removeUnfinished() {}
 }
 
 object BackupNames {
     private const val PREFIX = "journal-backup-"
     private const val ZIP = ".zip"
     private const val ENC = ".zip.enc"
+    private const val PART = ".part"
 
     fun isBackup(name: String?): Boolean = name != null && name.startsWith(PREFIX) && (name.endsWith(ZIP) || name.endsWith(ENC))
 
     fun isEncrypted(name: String): Boolean = name.endsWith(ENC)
+
+    /** What a backup is called until all of it has arrived, so that one that broke off is never taken for a backup. */
+    fun unfinished(name: String): String = ".$name$PART"
+
+    fun isUnfinished(name: String): Boolean = name.startsWith(".$PREFIX") && name.endsWith(PART)
 
     fun forTimestamp(time: java.time.LocalDateTime, encrypted: Boolean): String =
         PREFIX + time.format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + if (encrypted) ENC else ZIP

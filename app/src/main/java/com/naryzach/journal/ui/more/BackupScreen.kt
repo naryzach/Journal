@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -91,6 +93,11 @@ fun BackupScreen(onBack: () -> Unit) {
     val scroll = rememberScrollState()
     // a result or error is shown at the top, so bring it into view if the person has scrolled down
     LaunchedEffect(vm.notice) { if (vm.notice != null) scroll.animateScrollTo(0) }
+    val view = LocalView.current
+    DisposableEffect(vm.needsScreen) {
+        view.keepScreenOn = vm.needsScreen
+        onDispose { view.keepScreenOn = false }
+    }
 
     val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
@@ -136,7 +143,7 @@ fun BackupScreen(onBack: () -> Unit) {
             )
 
             DestinationCard(
-                icon = Icons.Filled.Dns, title = "NAS (WebDAV)", configured = s.webDav.isConfigured, enabled = s.webDav.enabled,
+                icon = Icons.Filled.Dns, title = "NAS (WebDAV)", configured = s.webDav.isConfigured, enabled = s.webDav.enabled, busy = vm.busy != null,
                 body = if (s.webDav.isConfigured) "${s.webDav.url.removePrefix("https://").removePrefix("http://").trimEnd('/')} / ${s.webDav.folder}"
                 else "Synology, QNAP, TrueNAS, Unraid, OpenMediaVault, Nextcloud, ownCloud: anything that speaks WebDAV.",
                 lastAt = s.webDav.lastAt, lastOk = s.webDav.lastOk, lastMessage = s.webDav.lastMessage,
@@ -176,7 +183,7 @@ fun BackupScreen(onBack: () -> Unit) {
             }
 
             DestinationCard(
-                icon = Icons.Filled.Folder, title = "Cloud or folder", configured = s.folder.isConfigured, enabled = s.folder.enabled,
+                icon = Icons.Filled.Folder, title = "Cloud or folder", configured = s.folder.isConfigured, enabled = s.folder.enabled, busy = vm.busy != null,
                 body = if (s.folder.isConfigured) s.folder.label.ifBlank { "Selected folder" }
                 else "Google Drive, OneDrive, Dropbox, Nextcloud, or any folder on the phone. You pick it with Android's file picker, so Journal never sees your cloud password.",
                 lastAt = s.folder.lastAt, lastOk = s.folder.lastOk, lastMessage = s.folder.lastMessage,
@@ -331,6 +338,7 @@ private fun DestinationCard(
     title: String,
     configured: Boolean,
     enabled: Boolean,
+    busy: Boolean,
     body: String,
     lastAt: Long,
     lastOk: Boolean,
@@ -361,7 +369,7 @@ private fun DestinationCard(
                     color = if (lastOk) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                 )
             }
-            if (configured && enabled) TextButton(onBackupNow) { Text("Back up to this destination now") }
+            if (configured && enabled) TextButton(onBackupNow, enabled = !busy) { Text("Back up to this destination now") }
             TextButton(onToggleExpanded) { Text(if (expanded) "Hide settings" else if (configured) "Change settings" else "Set up") }
             if (expanded) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { form() }
         }

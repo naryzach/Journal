@@ -59,10 +59,11 @@ class WebDavBackupDestination(
     private fun folderUrl() = urlFor(folderSegments(), directory = true)
     private fun fileUrl(name: String) = urlFor(folderSegments() + name, directory = false)
 
-    private fun request(url: HttpUrl, method: String, body: RequestBody? = null, depth: String? = null): Request =
+    private fun request(url: HttpUrl, method: String, body: RequestBody? = null, depth: String? = null, moveTo: HttpUrl? = null): Request =
         Request.Builder().url(url)
             .header("Authorization", Credentials.basic(user, password, Charsets.UTF_8))
             .apply { depth?.let { header("Depth", it) } }
+            .apply { moveTo?.let { header("Destination", it.toString()); header("Overwrite", "T") } }
             .method(method, body)
             .build()
 
@@ -120,7 +121,9 @@ class WebDavBackupDestination(
         "Connected to $description and can write there."
     }
 
-    override suspend fun list(): List<RemoteBackup> = call {
+    override suspend fun list(): List<RemoteBackup> = call { files().filter { BackupNames.isBackup(it.name) } }
+
+    private fun files(): List<RemoteBackup> =
         http.newCall(request(folderUrl(), "PROPFIND", PROPFIND_BODY, depth = "1")).execute().use { r ->
             if (r.code == 404) emptyList()
             else {
@@ -128,14 +131,29 @@ class WebDavBackupDestination(
                 parseMultiStatus(r.body?.string().orEmpty())
             }
         }
-    }
 
+    /** Sends the file under another name and gives it its own when all of it is there: servers keep what they have got of an upload that breaks off. */
     override suspend fun upload(name: String, file: File) {
         call {
             ensureFolder()
-            http.newCall(request(fileUrl(name), "PUT", file.asRequestBody(BackupNames.mimeFor(name).toMediaType()))).execute()
-                .use { expect(it, 200, 201, 204) }
+            val part = fileUrl(BackupNames.unfinished(name))
+            put(part, name, file)
+            val renamed = http.newCall(request(part, "MOVE", moveTo = fileUrl(name))).execute().use { it.code in listOf(200, 201, 204) }
+            if (!renamed) {
+                // some servers can't rename, for example behind a proxy that changes their address
+                http.newCall(request(part, "DELETE")).execute().close()
+                put(fileUrl(name), name, file)
+            }
         }
+    }
+
+    private fun put(url: HttpUrl, name: String, file: File) {
+        http.newCall(request(url, "PUT", file.asRequestBody(BackupNames.mimeFor(name).toMediaType()))).execute()
+            .use { expect(it, 200, 201, 204) }
+    }
+
+    override suspend fun removeUnfinished() {
+        call { files().filter { BackupNames.isUnfinished(it.name) }.forEach { http.newCall(request(fileUrl(it.name), "DELETE")).execute().close() } }
     }
 
     override suspend fun download(backup: RemoteBackup, target: File) {
@@ -166,7 +184,6 @@ class WebDavBackupDestination(
             val href = el.firstText("href") ?: continue
             if (el.getElementsByTagNameNS("*", "collection").length > 0) continue
             val name = java.net.URLDecoder.decode(href.trimEnd('/').substringAfterLast('/'), "UTF-8")
-            if (!BackupNames.isBackup(name)) continue
             val size = el.firstText("getcontentlength")?.trim()?.toLongOrNull() ?: 0L
             val modified = el.firstText("getlastmodified")?.let {
                 runCatching { ZonedDateTime.parse(it.trim(), DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() }.getOrNull()

@@ -1,17 +1,22 @@
 package com.naryzach.journal.data.backup
 
 import android.content.Context
+import android.content.pm.ServiceInfo
 import android.net.Uri
+import android.os.Build
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.await
+import androidx.work.workDataOf
 import com.naryzach.journal.JournalApp
 import com.naryzach.journal.core.BackupCrypto
 import com.naryzach.journal.data.JournalRepository
@@ -23,7 +28,10 @@ import com.naryzach.journal.data.settings.AutoBackup
 import com.naryzach.journal.data.settings.BackupSettings
 import com.naryzach.journal.data.settings.SecretStore
 import com.naryzach.journal.data.settings.SettingsRepository
+import com.naryzach.journal.notify.BackupNotification
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -157,6 +165,7 @@ class BackupManager(
         val existing = runCatching { dest.list() }.getOrDefault(emptyList()).sortedByDescending { it.name } // names embed a sortable timestamp
         var removed = 0
         existing.drop(keep.coerceAtLeast(1)).filter { it.name != justWritten }.forEach { runCatching { dest.delete(it); removed++ } }
+        runCatching { dest.removeUnfinished() }
         return removed
     }
 
@@ -201,6 +210,33 @@ class BackupManager(
             temp.delete()
         }
     }
+
+    // ---- asked for by hand -------------------------------------------------------------------
+
+    /** What came of the last backup started by hand, for the page that waits for it. */
+    @Volatile internal var byHand: BackupRun? = null
+
+    /**
+     * Backs up and returns when that is done. It is a job of its own, with a notification, and not part of the page that asks for it: a few seconds
+     * after an app has left the screen, or the screen has gone off, Android closes its connections, and an upload would break off.
+     */
+    suspend fun backUpNow(only: BackupTarget? = null): BackupRun? {
+        val request = OneTimeWorkRequestBuilder<BackupWorker>()
+            .setInputData(workDataOf(BackupWorker.BY_HAND to true, BackupWorker.ONLY to only?.name))
+            .build()
+        WorkManager.getInstance(appContext).enqueueUniqueWork(BY_HAND_WORK, ExistingWorkPolicy.KEEP, request).await()
+        return awaitByHand()
+    }
+
+    /** Waits until the backup started by hand is done. Null if there is none, or if Android has restarted the app in between. */
+    suspend fun awaitByHand(): BackupRun? {
+        byHandWork().first { work -> work.all { it.state.isFinished } }
+        return byHand.also { byHand = null }
+    }
+
+    suspend fun isRunningByHand(): Boolean = byHandWork().first().any { !it.state.isFinished }
+
+    private fun byHandWork() = WorkManager.getInstance(appContext).getWorkInfosForUniqueWorkFlow(BY_HAND_WORK)
 
     // ---- scheduling --------------------------------------------------------------------------
 
@@ -257,6 +293,7 @@ class BackupManager(
     companion object {
         const val PERIODIC_WORK = "journal-auto-backup"
         const val AFTER_WRITING_WORK = "journal-backup-after-writing"
+        const val BY_HAND_WORK = "journal-backup-by-hand"
 
         fun formatSize(bytes: Long): String = when {
             bytes >= 1_048_576 -> "%.1f MB".format(bytes / 1_048_576.0)
@@ -268,8 +305,35 @@ class BackupManager(
 
 class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        val container = (applicationContext as JournalApp).container
-        val run = container.backups.runBackup(onlyIfChanged = true)
+        val backups = (applicationContext as JournalApp).container.backups
+        if (inputData.getBoolean(BY_HAND, false)) {
+            backups.byHand = null
+            try {
+                setForeground(getForegroundInfo())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IllegalStateException) {
+                // the app has already left the screen, and Android doesn't allow it from there: as a plain job it still has about ten minutes
+            }
+            val only = inputData.getString(ONLY)?.let { setOf(BackupTarget.valueOf(it)) }
+            backups.byHand = backups.runBackup(only = only)
+            return Result.success() // what went wrong is on the page, and the person decides when to try again
+        }
+        val run = backups.runBackup(onlyIfChanged = true)
         return if (run.anyFailure && runAttemptCount < 3) Result.retry() else Result.success()
+    }
+
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        val notification = BackupNotification.build(applicationContext)
+        return if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(BackupNotification.ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else ForegroundInfo(BackupNotification.ID, notification)
+    }
+
+    companion object {
+        /** Set for a backup the person has asked for: goes ahead even if nothing has changed. */
+        const val BY_HAND = "by_hand"
+
+        /** The one destination it is for, or absent for all of them. */
+        const val ONLY = "only"
     }
 }

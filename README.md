@@ -46,6 +46,10 @@ Every backup is read back and checked before it is uploaded, and the size is che
 scheduled run is skipped when nothing changed since that destination's last good copy. Restore merges (newer entry wins)
 or replaces, in one database transaction.
 
+A backup you start by hand goes on, with a notification, when you leave the app or the screen goes off: it runs as a job of its
+own, because Android closes an app's connections a few seconds after that. On a NAS a backup is called `.<name>.part` until all
+of it has arrived, so one that broke off never shows up as a backup; the next good backup clears it away.
+
 Backup file layout (a zip): `manifest.json`, `journals.json`, `templates.json`, `settings.json`, `media/<file>`,
 `entries.jsonl` (one entry per line, so a big journal never sits in memory). Encrypted copies are `*.zip.enc`.
 

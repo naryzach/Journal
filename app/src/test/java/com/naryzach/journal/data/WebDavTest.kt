@@ -4,8 +4,11 @@ import com.naryzach.journal.data.backup.BackupException
 import com.naryzach.journal.data.backup.BackupNames
 import com.naryzach.journal.data.backup.WebDavBackupDestination
 import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,26 +59,75 @@ class WebDavTest {
         assertTrue(dest().list().isEmpty())
     }
 
-    @Test fun upload_creates_each_folder_level_then_puts_the_file() = runBlocking {
+    private fun backupFile(size: Int = 1000) = File.createTempFile("backup", ".zip").apply { writeBytes(ByteArray(size) { it.toByte() }); deleteOnExit() }
+
+    @Test fun upload_creates_each_folder_level_then_sends_the_file_and_names_it() = runBlocking {
         repeat(2) { server.enqueue(MockResponse().setResponseCode(201)) } // MKCOL x2
         server.enqueue(MockResponse().setResponseCode(201)) // PUT
-        val file = File.createTempFile("backup", ".zip").apply { writeBytes(ByteArray(1000) { it.toByte() }); deleteOnExit() }
-        dest().upload("journal-backup-20261012-081500.zip", file)
-        val r1 = server.takeRequest(); val r2 = server.takeRequest(); val put = server.takeRequest()
+        server.enqueue(MockResponse().setResponseCode(201)) // MOVE
+        dest().upload("journal-backup-20261012-081500.zip", backupFile())
+        assertEquals(4, server.requestCount)
+        val r1 = server.takeRequest(); val r2 = server.takeRequest(); val put = server.takeRequest(); val move = server.takeRequest()
         assertEquals("MKCOL", r1.method); assertEquals("/remote.php/dav/files/me/Journal/", r1.path)
         assertEquals("MKCOL", r2.method); assertEquals("/remote.php/dav/files/me/Journal/Backups/", r2.path)
         assertEquals("PUT", put.method)
-        assertEquals("/remote.php/dav/files/me/Journal/Backups/journal-backup-20261012-081500.zip", put.path)
+        assertEquals("/remote.php/dav/files/me/Journal/Backups/.journal-backup-20261012-081500.zip.part", put.path)
         assertEquals(1000L, put.bodySize)
         assertEquals("application/zip", put.getHeader("Content-Type"))
+        assertEquals("MOVE", move.method); assertEquals(put.path, move.path)
+        assertEquals(server.url("/remote.php/dav/files/me/Journal/Backups/journal-backup-20261012-081500.zip").toString(), move.getHeader("Destination"))
+    }
+
+    @Test fun an_upload_that_breaks_off_never_gets_the_name_of_a_backup() {
+        server.dispatcher = object : Dispatcher() {
+            override fun peek() = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_DURING_REQUEST_BODY) // the connection goes halfway through a file
+            override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(201)
+        }
+        try {
+            runBlocking { dest("Journal").upload("journal-backup-20261012-081500.zip", backupFile(3_000_000)) }
+            fail()
+        } catch (e: BackupException) {
+            assertEquals(BackupException.Kind.NETWORK, e.kind)
+        }
+        val seen = List(server.requestCount) { server.takeRequest() }
+        assertTrue(seen.any { it.method == "PUT" && it.bodySize < 3_000_000 })
+        assertTrue(seen.filter { it.method == "PUT" }.all { it.path!!.endsWith("/.journal-backup-20261012-081500.zip.part") })
+        assertFalse(seen.any { it.method == "MOVE" })
+    }
+
+    @Test fun a_server_that_cannot_rename_gets_the_file_under_its_own_name() = runBlocking {
+        for (code in listOf(405, 201, 502, 204, 201)) server.enqueue(MockResponse().setResponseCode(code)) // MKCOL, PUT, MOVE, DELETE, PUT
+        dest("Journal").upload("journal-backup-20261012-081500.zip", backupFile())
+        assertEquals(5, server.requestCount)
+        val seen = List(5) { server.takeRequest() }
+        assertEquals(listOf("MKCOL", "PUT", "MOVE", "DELETE", "PUT"), seen.map { it.method })
+        assertEquals(seen[1].path, seen[3].path)
+        assertEquals("/remote.php/dav/files/me/Journal/journal-backup-20261012-081500.zip", seen[4].path)
+        assertEquals(1000L, seen[4].bodySize)
+    }
+
+    @Test fun what_a_broken_upload_left_behind_is_not_listed_and_gets_cleared_away() = runBlocking {
+        val part = ".journal-backup-20261014-070000.zip.part"
+        val all = listing.replace("notes.txt", part).replace("</d:multistatus>", listOf("notes.txt", ".skilog-backup-20261014-070000.zip.part").joinToString("") {
+            "<d:response><d:href>/remote.php/dav/files/me/Journal/Backups/$it</d:href><d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat></d:response>"
+        } + "</d:multistatus>")
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(207).setBody(all)) }
+        server.enqueue(MockResponse().setResponseCode(204)) // DELETE
+        assertEquals(listOf("journal-backup-20261012-081500.zip", "journal-backup-20261013-090000.zip.enc"), dest().list().map { it.name })
+        dest().removeUnfinished()
+        assertEquals(3, server.requestCount)
+        repeat(2) { assertEquals("PROPFIND", server.takeRequest().method) }
+        val gone = server.takeRequest()
+        assertEquals("DELETE", gone.method)
+        assertEquals("/remote.php/dav/files/me/Journal/Backups/$part", gone.path)
     }
 
     @Test fun an_existing_folder_is_not_an_error() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(405)) // MKCOL: already exists
         server.enqueue(MockResponse().setResponseCode(204)) // PUT overwrote
-        val file = File.createTempFile("backup", ".zip").apply { writeText("x"); deleteOnExit() }
-        dest("Journal").upload("journal-backup-1.zip", file)
-        assertEquals(2, server.requestCount)
+        server.enqueue(MockResponse().setResponseCode(204)) // MOVE overwrote
+        dest("Journal").upload("journal-backup-1.zip", backupFile(1))
+        assertEquals(3, server.requestCount)
     }
 
     @Test fun wrong_password_is_explained() = runBlocking {
@@ -135,6 +187,11 @@ class BackupNamesTest {
         assertFalse(BackupNames.isBackup("skilog-backup-20261012-081500.zip"))
         assertFalse(BackupNames.isBackup("journal-backup-x.txt"))
         assertTrue(BackupNames.isEncrypted(enc))
+        for (name in listOf(plain, enc)) {
+            assertTrue(BackupNames.isUnfinished(BackupNames.unfinished(name)))
+            assertFalse(BackupNames.isBackup(BackupNames.unfinished(name)))
+            assertFalse(BackupNames.isUnfinished(name))
+        }
         assertEquals("Oct 12, 2026  8:15 AM", BackupNames.label(plain))
     }
 }

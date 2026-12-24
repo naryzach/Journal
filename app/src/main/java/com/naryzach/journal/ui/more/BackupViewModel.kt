@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.naryzach.journal.AppContainer
 import com.naryzach.journal.data.backup.BackupException
 import com.naryzach.journal.data.backup.BackupManager
+import com.naryzach.journal.data.backup.BackupRun
 import com.naryzach.journal.data.backup.BackupTarget
 import com.naryzach.journal.data.backup.PinnedTls
 import com.naryzach.journal.data.backup.RemoteBackup
@@ -39,6 +40,8 @@ class BackupViewModel(private val c: AppContainer) : ViewModel() {
     var folder by mutableStateOf("Journal")
 
     var busy by mutableStateOf<String?>(null)
+    /** Android closes the connections when the screen goes off. A backup is prepared for that, the rest is not. */
+    val needsScreen get() = busy != null && busy != BACKING_UP
     var notice by mutableStateOf<Notice?>(null)
     /** Fingerprint of a self-signed certificate waiting for the person's yes / no. */
     var certPrompt by mutableStateOf<String?>(null)
@@ -57,6 +60,8 @@ class BackupViewModel(private val c: AppContainer) : ViewModel() {
             url = s.webDav.url; user = s.webDav.user; folder = s.webDav.folder
             password = c.secrets.get(SecretStore.WEBDAV_PASSWORD).orEmpty()
         }
+        // one started before this page was opened goes on without it
+        viewModelScope.launch { if (c.backups.isRunningByHand()) follow { c.backups.awaitByHand() } }
     }
 
     private suspend fun update(transform: (BackupSettings) -> BackupSettings) {
@@ -121,11 +126,14 @@ class BackupViewModel(private val c: AppContainer) : ViewModel() {
 
     // ---- running -----------------------------------------------------------------------------------------
 
-    fun backupNow(only: BackupTarget? = null) = viewModelScope.launch {
-        busy = "Backing up…"
-        val run = c.backups.runBackup(only = only?.let { setOf(it) })
+    fun backupNow(only: BackupTarget? = null) = viewModelScope.launch { follow { c.backups.backUpNow(only) } }
+
+    private suspend fun follow(backup: suspend () -> BackupRun?) {
+        busy = BACKING_UP; notice = null
+        val run = backup()
         busy = null
-        if (run.notConfigured) { notice = Notice("Set up a destination and switch it on first.", true); return@launch }
+        if (run == null) return // the card of each destination says how it went
+        if (run.notConfigured) { notice = Notice("Set up a destination and switch it on first.", true); return }
         val failures = run.results.filter { it.value is TargetOutcome.Failure }
         val good = run.results.filter { it.value is TargetOutcome.Success }
         notice = when {
@@ -177,7 +185,7 @@ class BackupViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     fun restore(target: BackupTarget, backup: RemoteBackup, mode: ImportMode, passphrase: String? = null) = viewModelScope.launch {
-        busy = "Restoring ${com.naryzach.journal.data.backup.BackupNames.label(backup.name)}…"
+        busy = "Restoring ${com.naryzach.journal.data.backup.BackupNames.label(backup.name)}… Keep the app open until it is done."
         remote = null; restoreTarget = null; passphrasePrompt = null
         notice = try {
             val report = c.backups.restore(target, backup, mode, passphrase)
@@ -193,5 +201,9 @@ class BackupViewModel(private val c: AppContainer) : ViewModel() {
             Notice("Restore failed: ${e.message ?: e.javaClass.simpleName}", true)
         }
         busy = null
+    }
+
+    private companion object {
+        const val BACKING_UP = "Backing up… You can leave the app, it goes on."
     }
 }
