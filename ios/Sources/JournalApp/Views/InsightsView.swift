@@ -1,187 +1,281 @@
 import SwiftUI
-import Charts
 #if canImport(JournalKit)
 import JournalKit
 #endif
 
+private enum InsightsRange: String, CaseIterable {
+    case month = "30d"
+    case quarter = "90d"
+    case year = "1y"
+    case all = "All"
+
+    var fullLabel: String {
+        switch self {
+        case .month: return "30 days"
+        case .quarter: return "90 days"
+        case .year: return "1 year"
+        case .all: return "All time"
+        }
+    }
+
+    var days: Int64? {
+        switch self {
+        case .month: return 30
+        case .quarter: return 90
+        case .year: return 365
+        case .all: return nil
+        }
+    }
+}
+
+/// Insights Screen matching Android `InsightsScreen.kt`:
+/// - Time range chips (`30d`, `90d`, `1y`, `All`)
+/// - 2x2 Stat Grid (Current streak, Longest streak, Entries, Words)
+/// - Horizontally scrollable Writing Days Heatmap (full history + Less..More legend)
+/// - Mood Trend Line Chart + Average Mood + 5..1 distribution bars
+/// - When You Write (weekday columns + time-of-day bars)
+/// - Journals breakdown + tappable Top Tags & Top People
 public struct InsightsView: View {
-    @EnvironmentObject var state: AppState
+    @EnvironmentObject var appState: AppState
+    @Environment(\.journalPalette) private var palette
+
+    @State private var range: InsightsRange = .quarter
+    @State private var filteredTarget: FilteredListTarget? = nil
 
     public init() {}
 
-    private var stats: JournalStats {
-        JournalAnalytics.computeStats(entries: state.entries)
+    public var body: some View {
+        let all = appState.activeEntries
+        let today = EpochDay.today()
+
+        NavigationStack {
+            Group {
+                if all.isEmpty {
+                    ScrollView {
+                        EmptyStateView(
+                            icon: "chart.xyaxis.line",
+                            title: "Nothing to show yet",
+                            message: "Write a few entries and your streaks, moods, and writing patterns will show up here."
+                        )
+                    }
+                } else {
+                    insightsBody(all: all, today: today)
+                }
+            }
+            .background(palette.background.ignoresSafeArea())
+            .navigationTitle("Insights")
+            .sheet(item: $filteredTarget) { target in
+                NavigationStack {
+                    FilteredEntriesListView(target: target)
+                        .environmentObject(appState)
+                        .journalTheme(appState.settings)
+                }
+            }
+        }
     }
 
-    public var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 20) {
-                    // Streaks & Stats Grid
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                        StatTile(title: "Writing Streak", value: "\(stats.currentStreakDays) days", icon: "flame.fill", color: .orange)
-                        StatTile(title: "Longest Streak", value: "\(stats.longestStreakDays) days", icon: "trophy.fill", color: .yellow)
-                        StatTile(title: "Total Entries", value: "\(stats.totalEntries)", icon: "book.pages.fill", color: .blue)
-                        StatTile(title: "Words Written", value: "\(stats.totalWords)", icon: "text.word.spacing", color: .purple)
-                    }
+    private func insightsBody(all: [JournalEntry], today: Int64) -> some View {
+        let earliestDay = all.map(\.dayEpoch).min() ?? today
+        let fromDay = range.days.map { today - $0 + 1 } ?? earliestDay
+        let inRange = all.filter { $0.dayEpoch >= fromDay }
+        let allDays = Set(all.map(\.dayEpoch))
+        let streaks = JournalAnalytics.streaks(days: allDays, today: today)
+        let totalWords = inRange.reduce(0) { $0 + $1.wordCount }
+        let perDay = JournalAnalytics.wordsPerDay(all)
+        let weekStartIso = appState.settings.effectiveWeekStartIso
+        let heatmapWeeks = max(26, min(520, Int(((max(0, today - earliestDay)) + 6) / 7 + 2)))
+        let statsInRange = JournalAnalytics.computeStats(entries: inRange, today: today)
 
-                    // Mood Distribution
-                    if !stats.moodDistribution.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Mood Overview")
-                                .font(.headline)
-
-                            let moodList = [Mood.great, Mood.good, Mood.okay, Mood.bad, Mood.awful].compactMap { m -> (mood: Mood, count: Int)? in
-                                guard let count = stats.moodDistribution[m], count > 0 else { return nil }
-                                return (m, count)
-                            }
-
-                            Chart {
-                                ForEach(moodList, id: \.mood) { item in
-                                    BarMark(
-                                        x: .value("Count", item.count),
-                                        y: .value("Mood", "\(item.mood.emoji) \(item.mood.label)")
-                                    )
-                                    .foregroundStyle(Color.blue.gradient)
-                                }
-                            }
-                            .frame(height: CGFloat(max(120, moodList.count * 30)))
-                            .chartXAxis {
-                                AxisMarks(position: .bottom)
-                            }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                // Range chips
+                HStack(spacing: 8) {
+                    ForEach(InsightsRange.allCases, id: \.self) { r in
+                        let sel = range == r
+                        Button {
+                            range = r
+                        } label: {
+                            Text(r.fullLabel)
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(sel ? palette.primaryContainer : palette.surfaceContainerHigh)
+                                .foregroundStyle(sel ? palette.onPrimaryContainer : palette.onSurfaceVariant)
+                                .clipShape(Capsule())
                         }
-                        .padding()
-                        .background(Color(UIColor.secondarySystemBackground))
-                        .cornerRadius(14)
-                    }
-
-                    // Top Tags
-                    if !stats.topTags.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Top Tags")
-                                .font(.headline)
-
-                            FlowLayout(spacing: 8) {
-                                ForEach(stats.topTags.prefix(8), id: \.tag) { item in
-                                    HStack(spacing: 4) {
-                                        Text("#\(item.tag)")
-                                            .fontWeight(.medium)
-                                        Text("(\(item.count))")
-                                            .foregroundColor(.secondary)
-                                    }
-                                    .font(.subheadline)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(Color.blue.opacity(0.12))
-                                    .foregroundColor(.blue)
-                                    .cornerRadius(8)
-                                }
-                            }
-                        }
-                        .padding()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(UIColor.secondarySystemBackground))
-                        .cornerRadius(14)
-                    }
-
-                    // Top People Mentioned
-                    if !stats.topPeople.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("People Mentioned")
-                                .font(.headline)
-
-                            FlowLayout(spacing: 8) {
-                                ForEach(stats.topPeople.prefix(8), id: \.person) { item in
-                                    HStack(spacing: 4) {
-                                        Text("@\(item.person)")
-                                            .fontWeight(.medium)
-                                        Text("(\(item.count))")
-                                            .foregroundColor(.secondary)
-                                    }
-                                    .font(.subheadline)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(Color.purple.opacity(0.12))
-                                    .foregroundColor(.purple)
-                                    .cornerRadius(8)
-                                }
-                            }
-                        }
-                        .padding()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(UIColor.secondarySystemBackground))
-                        .cornerRadius(14)
+                        .buttonStyle(.plain)
                     }
                 }
-                .padding()
+
+                // 2x2 Stat Grid
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    StatTile(
+                        label: "Current streak",
+                        value: JournalFmt.count(streaks.current, "day"),
+                        sub: streaks.current > 0 ? "keep it going" : "write today to start one",
+                        accent: streaks.current > 0 ? palette.primary : nil
+                    )
+                    StatTile(
+                        label: "Longest streak",
+                        value: JournalFmt.count(streaks.longest, "day"),
+                        sub: "of \(JournalFmt.count(streaks.writingDays, "writing day"))"
+                    )
+                    StatTile(
+                        label: "Entries",
+                        value: "\(inRange.count)",
+                        sub: range == .all ? "all time" : "in the last \(range.fullLabel)"
+                    )
+                    StatTile(
+                        label: "Words",
+                        value: JournalFmt.words(totalWords),
+                        sub: inRange.isEmpty ? nil : "\(totalWords / inRange.count) per entry"
+                    )
+                }
+                .padding(.top, 4)
+
+                // Writing Days Heatmap
+                SectionHeader(title: "Writing days")
+                AppCard {
+                    VStack(spacing: 8) {
+                        HeatmapChartView(wordsPerDay: perDay, today: today, weeks: heatmapWeeks, weekStartIso: weekStartIso)
+                        HStack {
+                            Text("Scroll back for history")
+                                .font(.caption2)
+                                .foregroundStyle(palette.onSurfaceVariant)
+                            Spacer()
+                            HeatLegendView()
+                        }
+                    }
+                    .padding(14)
+                }
+
+                // Mood Trend Line + Distribution
+                SectionHeader(title: "Mood")
+                AppCard {
+                    let rated = inRange.filter { $0.mood != .none }
+                    VStack(alignment: .leading, spacing: 10) {
+                        if rated.isEmpty {
+                            Text("Add a mood to your entries in the editor to see how you've been feeling.")
+                                .font(.subheadline)
+                                .foregroundStyle(palette.onSurfaceVariant)
+                        } else {
+                            let avg = JournalAnalytics.averageMood(inRange) ?? 3.0
+                            let avgMood = Mood.from(level: max(1, min(5, Int(avg.rounded()))))
+                            let rawSeries = JournalAnalytics.moodSeries(inRange, fromDay: fromDay, toDay: today)
+                            let series = JournalAnalytics.smooth(rawSeries, window: range == .month ? 3 : 7)
+
+                            HStack(spacing: 10) {
+                                VectorMoodIcon(mood: avgMood, size: 28)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Average: \(avgMood.label)")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(palette.onSurface)
+                                    Text(String(format: "%.1f out of 5 across %@", avg, JournalFmt.count(rated.count, "rated entry")))
+                                        .font(.caption)
+                                        .foregroundStyle(palette.onSurfaceVariant)
+                                }
+                            }
+
+                            MoodLineChartView(points: series, fromDay: fromDay, toDay: today)
+
+                            let dist = JournalAnalytics.moodDistribution(inRange)
+                            let maxD = max(1, dist.max() ?? 1)
+                            ForEach((1...5).reversed(), id: \.self) { level in
+                                HBarView(
+                                    label: Mood.from(level: level).label,
+                                    value: dist[level - 1],
+                                    maxVal: maxD,
+                                    valueText: "\(dist[level - 1])",
+                                    color: palette.moodColor(level: level)
+                                )
+                            }
+                        }
+                    }
+                    .padding(14)
+                }
+
+                // When You Write
+                SectionHeader(title: "When you write")
+                AppCard {
+                    VStack(spacing: 14) {
+                        let byWeekday = JournalAnalytics.byWeekday(inRange)
+                        let isoShort = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+                        let order = (0..<7).map { (weekStartIso - 1 + $0) % 7 }
+                        ColumnBarsView(
+                            labels: order.map { isoShort[$0] },
+                            values: order.map { byWeekday[$0] }
+                        )
+
+                        let byTime = JournalAnalytics.byTimeOfDay(inRange)
+                        let maxT = max(1, byTime.values.max() ?? 1)
+                        VStack(spacing: 4) {
+                            ForEach(TimeOfDay.allCases, id: \.self) { tod in
+                                let c = byTime[tod] ?? 0
+                                HBarView(label: tod.rawValue, value: c, maxVal: maxT, valueText: "\(c)", color: palette.secondary)
+                            }
+                        }
+                    }
+                    .padding(14)
+                }
+
+                // Top Tags (tappable!)
+                if !statsInRange.topTags.isEmpty {
+                    SectionHeader(title: "Most-used tags")
+                    AppCard {
+                        let top = Array(statsInRange.topTags.prefix(8))
+                        let maxC = max(1, top.first?.count ?? 1)
+                        VStack(spacing: 4) {
+                            ForEach(top, id: \.tag) { item in
+                                Button {
+                                    filteredTarget = .tag(item.tag)
+                                } label: {
+                                    HBarView(label: "#\(item.tag)", value: item.count, maxVal: maxC, valueText: "\(item.count)", color: palette.tertiary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(14)
+                    }
+                }
+
+                // Top People (tappable!)
+                if !statsInRange.topPeople.isEmpty {
+                    SectionHeader(title: "People mentioned most")
+                    AppCard {
+                        let top = Array(statsInRange.topPeople.prefix(8))
+                        let maxC = max(1, top.first?.count ?? 1)
+                        VStack(spacing: 4) {
+                            ForEach(top, id: \.person) { item in
+                                Button {
+                                    filteredTarget = .person(item.person)
+                                } label: {
+                                    HBarView(label: item.person, value: item.count, maxVal: maxC, valueText: "\(item.count)", color: palette.primary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(14)
+                    }
+                }
+
+                // Journals breakdown
+                if appState.notebooks.count > 1 {
+                    SectionHeader(title: "Journals")
+                    AppCard {
+                        let counts = Dictionary(grouping: inRange, by: \.journalId).mapValues(\.count)
+                        let maxJ = max(1, counts.values.max() ?? 1)
+                        VStack(spacing: 4) {
+                            ForEach(appState.notebooks) { nb in
+                                let c = counts[nb.id] ?? 0
+                                HBarView(label: nb.name, value: c, maxVal: maxJ, valueText: "\(c)", color: Color(argb: nb.color))
+                            }
+                        }
+                        .padding(14)
+                    }
+                }
             }
-            .navigationTitle("Insights")
-        }
-    }
-}
-
-private struct StatTile: View {
-    let title: String
-    let value: String
-    let icon: String
-    let color: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: icon)
-                .foregroundColor(color)
-                .font(.title2)
-            Text(title)
-                .font(.caption)
-                .foregroundColor(.secondary)
-            Text(value)
-                .font(.headline)
-                .fontWeight(.bold)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(Color(UIColor.secondarySystemBackground))
-        .cornerRadius(14)
-    }
-}
-
-private struct FlowLayout: Layout {
-    var spacing: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 0
-        var height: CGFloat = 0
-        var x: CGFloat = 0
-        var rowHeight: CGFloat = 0
-
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x + size.width > width && x > 0 {
-                x = 0
-                height += rowHeight + spacing
-                rowHeight = 0
-            }
-            rowHeight = max(rowHeight, size.height)
-            x += size.width + spacing
-        }
-        return CGSize(width: width, height: height + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowHeight: CGFloat = 0
-
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x + size.width > bounds.maxX && x > bounds.minX {
-                x = bounds.minX
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            view.place(at: CGPoint(x: x, y: y), proposal: .unspecified)
-            rowHeight = max(rowHeight, size.height)
-            x += size.width + spacing
+            .padding(.horizontal, 16)
+            .padding(.bottom, 32)
         }
     }
 }

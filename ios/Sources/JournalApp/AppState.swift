@@ -5,34 +5,145 @@ import Combine
 import JournalKit
 #endif
 
+public struct EditorLaunchRequest: Identifiable, Equatable {
+    public let id = UUID()
+    public let entry: JournalEntry?
+    public let journalId: String?
+    public let dayEpoch: Int64?
+    public let prompt: String?
+    public let template: JournalTemplate?
+
+    public init(
+        entry: JournalEntry? = nil,
+        journalId: String? = nil,
+        dayEpoch: Int64? = nil,
+        prompt: String? = nil,
+        template: JournalTemplate? = nil
+    ) {
+        self.entry = entry
+        self.journalId = journalId
+        self.dayEpoch = dayEpoch
+        self.prompt = prompt
+        self.template = template
+    }
+}
+
+public enum AppTab: Int, Hashable {
+    case journal = 0
+    case calendar = 1
+    case habits = 2
+    case insights = 3
+    case more = 4
+}
+
+@MainActor
 public final class AppState: ObservableObject {
-    @Published public var repository: JournalRepository
+    public let repository: JournalRepository
+    public let lockManager: AppLockManager
+    public let backupService: BackupService
+
+    @Published public var selectedTab: AppTab = .journal
     @Published public var selectedNotebookId: String? = nil
-    @Published public var showingEditor: Bool = false
-    @Published public var editingEntry: JournalEntry? = nil
-    @Published public var selectedTemplate: JournalTemplate? = nil
+    @Published public var searchQuery: String = ""
+    @Published public var filter: EntryFilter = EntryFilter()
+    @Published public var editorRequest: EditorLaunchRequest? = nil
+    @Published public var settings: AppSettings
+    @Published public var backupSettings: BackupSettings
+    @Published public var habitBannerMessage: String? = nil
+    @Published public var undoTrashIds: [String]? = nil
+    @Published public var dailyPrompt: String
+
+    private var habitBannerTask: Task<Void, Never>?
+    private var undoToastTask: Task<Void, Never>?
 
     public init(repository: JournalRepository = JournalRepository(baseDirectory: JournalRepository.defaultLocation())) {
         self.repository = repository
+        self.lockManager = AppLockManager()
+        self.backupService = BackupService(repository: repository)
         self.selectedNotebookId = repository.activeNotebookId
+        self.settings = repository.appSettings
+        self.backupSettings = repository.backupSettings
+        self.dailyPrompt = Prompts.forDay(EpochDay.today())
+        self.lockManager.configureOnLaunch(settings: repository.appSettings)
     }
 
-    public var notebooks: [JournalNotebook] { repository.notebooks }
-    public var entries: [JournalEntry] { repository.entries.filter { $0.deletedAt == nil } }
-    public var habits: [Habit] { repository.habits }
+    // MARK: - Derived Collections
+
+    public var notebooks: [JournalNotebook] { repository.notebooks.sorted { $0.sortOrder < $1.sortOrder } }
+    public var activeEntries: [JournalEntry] {
+        repository.entries.filter { $0.deletedAt == nil }.sorted { $0.createdAt > $1.createdAt }
+    }
+    public var trashedEntries: [JournalEntry] {
+        repository.entries.filter { $0.deletedAt != nil }.sorted { ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
+    }
+    public var habits: [Habit] { repository.habits.sorted { $0.sortOrder < $1.sortOrder } }
+    public var activeHabits: [Habit] { habits.filter { !$0.archived } }
+    public var archivedHabits: [Habit] { habits.filter(\.archived) }
     public var habitRecords: [HabitRecord] { repository.habitRecords }
-    public var templates: [JournalTemplate] { repository.templates }
+    public var customTemplates: [JournalTemplate] { repository.templates.sorted { $0.sortOrder < $1.sortOrder } }
+    public var allTemplates: [JournalTemplate] { repository.allTemplates }
 
     public var filteredEntries: [JournalEntry] {
-        if let nbId = selectedNotebookId {
-            return entries.filter { $0.journalId == nbId }
+        activeEntries.filter { entry in
+            if let nbId = selectedNotebookId, entry.journalId != nbId { return false }
+            return filter.matches(entry, query: searchQuery)
         }
-        return entries
+    }
+
+    public var tagCounts: [(tag: String, count: Int)] {
+        JournalAnalytics.computeStats(entries: activeEntries).topTags
+    }
+
+    public var peopleCounts: [(person: String, count: Int)] {
+        JournalAnalytics.computeStats(entries: activeEntries).topPeople
+    }
+
+    public var onThisDay: [JournalEntry] {
+        repository.onThisDayEntries()
+    }
+
+    public var defaultJournalId: String {
+        if !settings.defaultJournalId.isEmpty, notebooks.contains(where: { $0.id == settings.defaultJournalId }) {
+            return settings.defaultJournalId
+        }
+        return selectedNotebookId ?? notebooks.first?.id ?? "personal"
+    }
+
+    public func notebook(for id: String) -> JournalNotebook? {
+        notebooks.first { $0.id == id }
+    }
+
+    public func mediaURL(for fileName: String) -> URL {
+        repository.mediaURL(for: fileName)
     }
 
     public func refresh() {
+        settings = repository.appSettings
+        backupSettings = repository.backupSettings
         objectWillChange.send()
     }
+
+    // MARK: - Navigation & Prompts
+
+    public func openNewEntry(journalId: String? = nil, dayEpoch: Int64? = nil, prompt: String? = nil, template: JournalTemplate? = nil) {
+        editorRequest = EditorLaunchRequest(
+            entry: nil,
+            journalId: journalId ?? defaultJournalId,
+            dayEpoch: dayEpoch,
+            prompt: prompt,
+            template: template
+        )
+    }
+
+    public func openEditor(for entry: JournalEntry) {
+        editorRequest = EditorLaunchRequest(entry: entry)
+    }
+
+    public func cyclePrompt() {
+        dailyPrompt = Prompts.random(not: dailyPrompt)
+    }
+
+    // MARK: - Entries Actions
 
     public func selectNotebook(id: String?) {
         selectedNotebookId = id
@@ -40,18 +151,181 @@ public final class AppState: ObservableObject {
         refresh()
     }
 
-    public func saveEntry(_ entry: JournalEntry) {
-        repository.saveEntry(entry)
+    @discardableResult
+    public func saveEntry(_ entry: JournalEntry) -> [Habit] {
+        let newlyCompleted = repository.saveEntry(entry)
+        if let first = newlyCompleted.first {
+            showHabitCompletedBanner(first)
+        }
+        refresh()
+        return newlyCompleted
+    }
+
+    public func showHabitCompletedBanner(_ habit: Habit) {
+        let icon = habit.icon.trimmingCharacters(in: .whitespaces).isEmpty ? "✓" : habit.icon
+        habitBannerMessage = "\(icon) \(habit.name) is done for today"
+        habitBannerTask?.cancel()
+        habitBannerTask = Task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if !Task.isCancelled {
+                self.habitBannerMessage = nil
+            }
+        }
+    }
+
+    public func toggleTask(entryId: String, line: Int) {
+        let completed = repository.toggleTask(entryId: entryId, line: line)
+        if let first = completed.first { showHabitCompletedBanner(first) }
         refresh()
     }
 
-    public func deleteEntry(id: String) {
-        repository.deleteEntry(id: id)
+    public func toggleStar(entryId: String) {
+        repository.toggleStar(entryId: entryId)
         refresh()
+    }
+
+    public func moveEntries(ids: [String], toJournalId: String) {
+        repository.moveEntries(ids: ids, toJournalId: toJournalId)
+        refresh()
+    }
+
+    public func duplicateEntry(id: String) -> JournalEntry? {
+        let dup = repository.duplicateEntry(id: id)
+        refresh()
+        return dup
+    }
+
+    public func trashEntries(ids: [String]) {
+        guard !ids.isEmpty else { return }
+        repository.trashEntries(ids: ids)
+        undoTrashIds = ids
+        undoToastTask?.cancel()
+        undoToastTask = Task {
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            if !Task.isCancelled {
+                self.undoTrashIds = nil
+            }
+        }
+        refresh()
+    }
+
+    public func undoLastTrash() {
+        guard let ids = undoTrashIds else { return }
+        undoTrashIds = nil
+        undoToastTask?.cancel()
+        repository.restoreEntries(ids: ids)
+        refresh()
+    }
+
+    public func restoreEntries(ids: [String]) {
+        repository.restoreEntries(ids: ids)
+        refresh()
+    }
+
+    public func permanentlyDeleteEntries(ids: [String]) {
+        repository.permanentlyDeleteEntries(ids: ids)
+        refresh()
+    }
+
+    public func emptyTrash() {
+        repository.emptyTrash()
+        refresh()
+    }
+
+    // MARK: - Notebooks, Tags, People, Templates
+
+    public func saveNotebook(_ nb: JournalNotebook) {
+        repository.saveNotebook(nb)
+        refresh()
+    }
+
+    public func deleteNotebook(id: String) {
+        repository.deleteNotebook(id: id)
+        if selectedNotebookId == id { selectedNotebookId = nil }
+        refresh()
+    }
+
+    public func renameTag(from old: String, to new: String) {
+        repository.renameTag(from: old, to: new)
+        refresh()
+    }
+
+    public func deleteTag(_ tag: String) {
+        repository.deleteTag(tag)
+        refresh()
+    }
+
+    public func renamePerson(from old: String, to new: String) {
+        repository.renamePerson(from: old, to: new)
+        refresh()
+    }
+
+    public func deletePerson(_ person: String) {
+        repository.deletePerson(person)
+        refresh()
+    }
+
+    public func saveTemplate(_ template: JournalTemplate) {
+        repository.saveTemplate(template)
+        refresh()
+    }
+
+    public func deleteTemplate(id: String) {
+        repository.deleteTemplate(id: id)
+        refresh()
+    }
+
+    // MARK: - Habits
+
+    public func habitProgress(forDay dayEpoch: Int64, includeArchived: Bool = false) -> [HabitProgress] {
+        repository.habitProgress(forDay: dayEpoch, includeArchived: includeArchived)
     }
 
     public func toggleHabit(habitId: String, dayEpoch: Int64) {
         repository.toggleHabit(habitId: habitId, dayEpoch: dayEpoch)
         refresh()
+    }
+
+    public func incrementHabit(habitId: String, dayEpoch: Int64, delta: Double) {
+        repository.incrementHabit(habitId: habitId, dayEpoch: dayEpoch, delta: delta)
+        refresh()
+    }
+
+    public func setHabitValue(habitId: String, dayEpoch: Int64, value: Double, notes: String) {
+        repository.setHabitValue(habitId: habitId, dayEpoch: dayEpoch, value: value, notes: notes)
+        refresh()
+    }
+
+    public func saveHabit(_ habit: Habit) {
+        repository.saveHabit(habit)
+        ReminderManager.syncHabitReminders(habits: repository.habits)
+        refresh()
+    }
+
+    public func archiveHabit(id: String, archived: Bool) {
+        repository.archiveHabit(id: id, archived: archived)
+        ReminderManager.syncHabitReminders(habits: repository.habits)
+        refresh()
+    }
+
+    public func deleteHabit(id: String) {
+        repository.deleteHabit(id: id)
+        ReminderManager.syncHabitReminders(habits: repository.habits)
+        refresh()
+    }
+
+    // MARK: - Settings
+
+    public func updateSettings(_ transform: (inout AppSettings) -> Void) {
+        repository.updateSettings(transform)
+        settings = repository.appSettings
+        ReminderManager.syncWritingReminder(settings: settings)
+        objectWillChange.send()
+    }
+
+    public func updateBackupSettings(_ transform: (inout BackupSettings) -> Void) {
+        repository.updateBackupSettings(transform)
+        backupSettings = repository.backupSettings
+        objectWillChange.send()
     }
 }

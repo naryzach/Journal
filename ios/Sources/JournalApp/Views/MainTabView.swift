@@ -4,48 +4,70 @@ import JournalKit
 #endif
 
 public struct MainTabView: View {
-    @EnvironmentObject var state: AppState
-    @State private var selectedTab: Int = 0
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var lockManager: AppLockManager
+    @Environment(\.journalPalette) private var palette
 
     public init() {}
 
     public var body: some View {
-        TabView(selection: $selectedTab) {
-            TimelineView()
-                .tabItem {
-                    Label("Timeline", systemImage: "book.pages.fill")
-                }
-                .tag(0)
+        ZStack {
+            TabView(selection: $appState.selectedTab) {
+                TimelineView()
+                    .tabItem {
+                        Label("Journal", systemImage: "book.closed")
+                    }
+                    .tag(AppTab.journal)
 
-            CalendarView()
-                .tabItem {
-                    Label("Calendar", systemImage: "calendar")
-                }
-                .tag(1)
+                CalendarView()
+                    .tabItem {
+                        Label("Calendar", systemImage: "calendar")
+                    }
+                    .tag(AppTab.calendar)
 
-            HabitsView()
-                .tabItem {
-                    Label("Habits", systemImage: "checkmark.seal.fill")
-                }
-                .tag(2)
+                HabitsView()
+                    .tabItem {
+                        Label("Habits", systemImage: "checkmark.circle")
+                    }
+                    .tag(AppTab.habits)
 
-            InsightsView()
-                .tabItem {
-                    Label("Insights", systemImage: "chart.line.uptrend.xyaxis")
-                }
-                .tag(3)
+                InsightsView()
+                    .tabItem {
+                        Label("Insights", systemImage: "chart.xyaxis.line")
+                    }
+                    .tag(AppTab.insights)
 
-            SettingsView()
-                .tabItem {
-                    Label("Settings", systemImage: "gearshape.fill")
+                MoreView()
+                    .tabItem {
+                        Label("More", systemImage: "ellipsis.circle")
+                    }
+                    .tag(AppTab.more)
+            }
+            .tint(palette.primary)
+            .fullScreenCover(item: $appState.editorRequest) { req in
+                EditorView(request: req)
+                    .environmentObject(appState)
+                    .journalTheme(appState.settings)
+            }
+
+            if lockManager.isLocked {
+                LockScreenView()
+                    .transition(.opacity)
+                    .zIndex(10)
+            } else if lockManager.isPrivacyBlurVisible {
+                ZStack {
+                    palette.background.ignoresSafeArea()
+                    VStack(spacing: 12) {
+                        Image(systemName: "book.closed.fill")
+                            .font(.system(size: 48))
+                            .foregroundStyle(palette.primary)
+                        Text("Journal")
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(palette.onSurface)
+                    }
                 }
-                .tag(4)
-        }
-        .sheet(isPresented: $state.showingEditor) {
-            EditorView(entry: nil, template: state.selectedTemplate)
-        }
-        .sheet(item: $state.editingEntry) { entry in
-            EditorView(entry: entry, template: nil)
+                .zIndex(9)
+            }
         }
     }
 }

@@ -1,7 +1,6 @@
 # Journal
 
-A private journaling app for Android (Kotlin, Jetpack Compose, Room). Entries live on the phone; you choose whether copies
-also go to a **NAS**, to a **cloud drive**, or both, optionally encrypted with your own passphrase.
+A private journaling app for **Android** (Kotlin, Jetpack Compose, Room) and **iOS** (Swift, SwiftUI, in [`ios/`](ios/)). Entries live on the device; you choose whether copies also go to a **NAS**, to a **cloud drive**, or both, optionally encrypted with your own passphrase.
 
 <p>
   <img src="docs/play-store/screenshots/01-timeline.png" alt="Timeline" width="200">

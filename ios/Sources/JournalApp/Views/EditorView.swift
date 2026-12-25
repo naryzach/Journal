@@ -1,235 +1,1277 @@
 import SwiftUI
+import UIKit
+import PhotosUI
 #if canImport(JournalKit)
 import JournalKit
 #endif
 
+/// Full-featured Markdown Editor matching Android `EditorScreen.kt`:
+/// - Two-row sticky bottom toolbar above keyboard (commit 7fbcc47):
+///   Row 1: Pick photo, Take photo, Voice note, Mood, People, Tags, Location/Weather, Template, Prompt
+///   Row 2: Selection/cursor-aware Bold, Italic, Cycle Heading, Bulleted list, Numbered list, Checklist, Quote, Link
+/// - Keeps cursor in view while typing above keyboard & toolbar (commit 9f73756)
+/// - Smart list continuation on Enter
+/// - Undo / Redo stack
+/// - Tappable Journal / Date / Time chips (back-dating!)
+/// - Removable PersonChip & TagChip + "+ person" / "+ tag" pills
+/// - Autosave ("Saving…" / "Saved" / quiet habit-completion banner "✓ <Habit> is done for today")
 public struct EditorView: View {
-    @Environment(\.dismiss) var dismiss
-    @EnvironmentObject var state: AppState
+    @EnvironmentObject var appState: AppState
+    @Environment(\.journalPalette) private var palette
+    @Environment(\.writingStyle) private var writing
+    @Environment(\.dismiss) private var dismiss
 
-    let entry: JournalEntry?
-    let template: JournalTemplate?
+    let request: EditorLaunchRequest
 
-    @State private var journalId: String = "personal"
-    @State private var title: String = ""
-    @State private var bodyText: String = ""
-    @State private var mood: Mood = .none
-    @State private var starred: Bool = false
-    @State private var tagsText: String = ""
-    @State private var peopleText: String = ""
-    @State private var placeName: String = ""
-    @State private var weather: String = ""
+    @State private var entryId: String
+    @State private var journalId: String
+    @State private var title: String
+    @State private var bodyText: String
+    @State private var selectionRange: NSRange
+    @State private var createdAt: Int64
+    @State private var zoneId: String
+    @State private var mood: Mood
+    @State private var starred: Bool
+    @State private var placeName: String
+    @State private var latitude: Double?
+    @State private var longitude: Double?
+    @State private var weather: String
+    @State private var tags: [String]
+    @State private var people: [String]
+    @State private var attachments: [JournalAttachment]
 
-    public init(entry: JournalEntry? = nil, template: JournalTemplate? = nil) {
-        self.entry = entry
-        self.template = template
+    @State private var isExisting: Bool
+    @State private var persisted: Bool
+    @State private var userChanged: Bool = false
+    @State private var saveStatus: SaveStatus = .idle
+    @State private var autosaveTask: Task<Void, Never>? = nil
+
+    @State private var undoStack = UndoStack()
+    @State private var canUndo = false
+    @State private var canRedo = false
+
+    // Dialogs & pickers
+    @State private var showingDatePicker = false
+    @State private var showingTimePicker = false
+    @State private var showingMoodPicker = false
+    @State private var showingPeopleDialog = false
+    @State private var showingTagsDialog = false
+    @State private var showingTemplateSheet = false
+    @State private var showingPromptDialog = false
+    @State private var showingCamera = false
+    @State private var showingRecordDialog = false
+    @State private var confirmingDelete = false
+    @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    @State private var showingPhotoPicker = false
+    @State private var locating = false
+    @State private var transientAlert: String? = nil
+
+    @StateObject private var voiceRecorder = VoiceRecorderController()
+    @State private var locationFetcher = LocationWeatherFetcher()
+
+    private enum SaveStatus { case idle, dirty, saved }
+
+    public init(request: EditorLaunchRequest) {
+        self.request = request
+        if let existing = request.entry {
+            _entryId = State(initialValue: existing.id)
+            _journalId = State(initialValue: existing.journalId)
+            _title = State(initialValue: existing.title)
+            _bodyText = State(initialValue: existing.body)
+            let len = (existing.body as NSString).length
+            _selectionRange = State(initialValue: NSRange(location: len, length: 0))
+            _createdAt = State(initialValue: existing.createdAt)
+            _zoneId = State(initialValue: existing.zoneId)
+            _mood = State(initialValue: existing.mood)
+            _starred = State(initialValue: existing.starred)
+            _placeName = State(initialValue: existing.placeName)
+            _latitude = State(initialValue: existing.latitude)
+            _longitude = State(initialValue: existing.longitude)
+            _weather = State(initialValue: existing.weather)
+            _tags = State(initialValue: existing.tags)
+            _people = State(initialValue: existing.people)
+            _attachments = State(initialValue: existing.attachments)
+            _isExisting = State(initialValue: true)
+            _persisted = State(initialValue: true)
+        } else {
+            let now = Date()
+            let zone = TimeZone.current.identifier
+            var initialMillis = Int64(now.timeIntervalSince1970 * 1000)
+            if let dayEpoch = request.dayEpoch {
+                initialMillis = EpochDay.withDay(existingMillis: initialMillis, newDayEpoch: dayEpoch, zoneId: zone)
+            }
+            let targetDate = Date(timeIntervalSince1970: Double(initialMillis) / 1000.0)
+            var initialTitle = ""
+            var initialBody = ""
+            var initialTags: [String] = []
+
+            if let tmpl = request.template {
+                initialTitle = Templates.fill(tmpl.title, at: targetDate)
+                initialBody = Templates.fill(tmpl.body, at: targetDate)
+                initialTags = tmpl.tags
+            } else if let prompt = request.prompt, !prompt.isEmpty {
+                initialBody = "> \(prompt)\n\n"
+            }
+
+            _entryId = State(initialValue: UUID().uuidString)
+            _journalId = State(initialValue: request.journalId ?? "personal")
+            _title = State(initialValue: initialTitle)
+            _bodyText = State(initialValue: initialBody)
+            let len = (initialBody as NSString).length
+            _selectionRange = State(initialValue: NSRange(location: len, length: 0))
+            _createdAt = State(initialValue: initialMillis)
+            _zoneId = State(initialValue: zone)
+            _mood = State(initialValue: .none)
+            _starred = State(initialValue: false)
+            _placeName = State(initialValue: "")
+            _latitude = State(initialValue: nil)
+            _longitude = State(initialValue: nil)
+            _weather = State(initialValue: "")
+            _tags = State(initialValue: initialTags)
+            _people = State(initialValue: [])
+            _attachments = State(initialValue: [])
+            _isExisting = State(initialValue: false)
+            _persisted = State(initialValue: false)
+        }
     }
 
     private var currentWordCount: Int {
-        JournalEntry.calculateWordCount(bodyText)
+        Md.wordCount(title + "\n" + bodyText)
+    }
+
+    private var statusText: String {
+        if let habitMsg = appState.habitBannerMessage {
+            return habitMsg
+        }
+        switch saveStatus {
+        case .saved: return "Saved"
+        case .dirty: return "Saving…"
+        case .idle: return isExisting ? "" : "New entry"
+        }
     }
 
     public var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // Formatting helper bar
-                formattingBar
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        // Title
-                        TextField("Title", text: $title)
-                            .font(.title2)
-                            .fontWeight(.bold)
-
-                        Divider()
-
-                        // Mood and Star Bar
-                        HStack(spacing: 12) {
-                            Text("Mood:")
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
-
-                            ForEach([Mood.awful, Mood.bad, Mood.okay, Mood.good, Mood.great], id: \.self) { m in
-                                Text(m.emoji)
-                                    .font(.title3)
-                                    .padding(6)
-                                    .background(mood == m ? Color.blue.opacity(0.2) : Color.clear)
-                                    .clipShape(Circle())
-                                    .onTapGesture {
-                                        mood = (mood == m) ? .none : m
-                                    }
+                ScrollViewReader { scrollProxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            // Journal, Date, Time chips (back-dating!)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    journalPickerChip
+                                    dateChip
+                                    timeChip
+                                }
                             }
 
-                            Spacer()
+                            // Title field
+                            TextField("Title", text: $title)
+                                .font(writing.font(size: 26, weight: .bold))
+                                .foregroundStyle(palette.onSurface)
+                                .onChange(of: title) { _ in markDirty() }
 
-                            Button {
-                                starred.toggle()
-                            } label: {
-                                Image(systemName: starred ? "star.fill" : "star")
-                                    .font(.title3)
-                                    .foregroundColor(starred ? .yellow : .secondary)
-                            }
-                        }
-
-                        // Body text editor
-                        TextEditor(text: $bodyText)
-                            .frame(minHeight: 260)
-                            .font(.body)
-
-                        Divider()
-
-                        // Metadata fields
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                Text("Notebook:")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                Picker("Notebook", selection: $journalId) {
-                                    ForEach(state.notebooks) { nb in
-                                        Text(nb.name).tag(nb.id)
+                            // Cursor-aware Markdown Body Editor
+                            CursorAwareTextView(
+                                text: $bodyText,
+                                selection: $selectionRange,
+                                font: writing.uiFont(size: 17),
+                                textColor: UIColor(palette.onSurface),
+                                tintColor: UIColor(palette.primary),
+                                placeholder: "Write something…",
+                                placeholderColor: UIColor(palette.outline.opacity(0.7)),
+                                onTextEdited: { oldText, newText, newSelection in
+                                    handleBodyEdited(oldText: oldText, newText: newText, newSelection: newSelection)
+                                    // Keep cursor comfortably above toolbar/keyboard
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                        withAnimation(.easeOut(duration: 0.15)) {
+                                            scrollProxy.scrollTo("editor-cursor-spacer", anchor: .bottom)
+                                        }
                                     }
                                 }
-                                .pickerStyle(.menu)
+                            )
+                            .frame(minHeight: 220)
+
+                            // Photos preview strip
+                            let photos = attachments.filter { $0.kind == .photo }
+                            if !photos.isEmpty {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(photos) { p in
+                                            ZStack(alignment: .topTrailing) {
+                                                PhotoThumbnailView(url: appState.mediaURL(for: p.fileName), size: CGSize(width: 104, height: 104), cornerRadius: 12)
+                                                Button {
+                                                    removeAttachment(p)
+                                                } label: {
+                                                    Image(systemName: "xmark")
+                                                        .font(.system(size: 10, weight: .bold))
+                                                        .foregroundStyle(.white)
+                                                        .frame(width: 22, height: 22)
+                                                        .background(Color.black.opacity(0.6))
+                                                        .clipShape(Circle())
+                                                }
+                                                .padding(4)
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
-                            HStack {
-                                Image(systemName: "tag")
-                                    .foregroundColor(.secondary)
-                                TextField("Tags (comma-separated, e.g. travel, thoughts)", text: $tagsText)
-                                    .font(.subheadline)
+                            // Audio notes list
+                            let audio = attachments.filter { $0.kind == .audio }
+                            ForEach(audio) { a in
+                                AudioRowView(url: appState.mediaURL(for: a.fileName), durationMs: a.durationMs) {
+                                    removeAttachment(a)
+                                }
                             }
 
-                            HStack {
-                                Image(systemName: "person.2")
-                                    .foregroundColor(.secondary)
-                                TextField("People (comma-separated, e.g. Sarah, Alex)", text: $peopleText)
-                                    .font(.subheadline)
+                            // Metadata pills (Mood, Place, Weather, People, Tags + add pills)
+                            FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                                if mood != .none {
+                                    Button { showingMoodPicker = true } label: {
+                                        HStack(spacing: 5) {
+                                            VectorMoodIcon(mood: mood, size: 16)
+                                            Text(mood.label)
+                                                .font(.caption.weight(.medium))
+                                                .foregroundStyle(palette.onSurface)
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(palette.surfaceContainerHigh)
+                                        .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                if !placeName.isEmpty {
+                                    Button {
+                                        placeName = ""; latitude = nil; longitude = nil; weather = ""; markDirty()
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "mappin").font(.caption2)
+                                            Text(placeName).font(.caption.weight(.medium))
+                                            Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(palette.surfaceContainerHigh)
+                                        .foregroundStyle(palette.onSurfaceVariant)
+                                        .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                if !weather.isEmpty {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "sun.max").font(.caption2)
+                                        Text(weather).font(.caption.weight(.medium))
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(palette.surfaceContainerHigh)
+                                    .foregroundStyle(palette.onSurfaceVariant)
+                                    .clipShape(Capsule())
+                                }
+
+                                ForEach(people, id: \.self) { p in
+                                    PersonChip(person: p, showRemove: true) {
+                                        people.removeAll { $0 == p }
+                                        markDirty()
+                                    }
+                                }
+                                PersonChip(person: "+ person") {
+                                    showingPeopleDialog = true
+                                }
+
+                                ForEach(tags, id: \.self) { t in
+                                    TagChip(tag: t, showRemove: true) {
+                                        tags.removeAll { $0 == t }
+                                        markDirty()
+                                    }
+                                }
+                                TagChip(tag: "+ tag") {
+                                    showingTagsDialog = true
+                                }
                             }
+                            .padding(.top, 4)
+
+                            Text(JournalFmt.count(currentWordCount, "word"))
+                                .font(.caption)
+                                .foregroundStyle(palette.outline)
+                                .padding(.top, 6)
+
+                            // Extra bottom breathing room so typed lines never slip under keyboard/toolbar
+                            Color.clear
+                                .frame(height: 110)
+                                .id("editor-cursor-spacer")
                         }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 8)
                     }
-                    .padding()
+                    .scrollDismissesKeyboard(.interactively)
                 }
 
-                // Word count footer
-                HStack {
-                    Text("\(currentWordCount) words")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Spacer()
-                }
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-                .background(Color(UIColor.secondarySystemBackground))
+                // Two-Row Sticky Bottom Toolbar above keyboard (commit 7fbcc47)
+                twoRowToolbar
             }
-            .navigationTitle(entry != nil ? "Edit Entry" : "New Entry")
+            .background(palette.background.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        saveEntry()
-                        dismiss()
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        saveAndClose()
+                    } label: {
+                        Image(systemName: "chevron.left")
                     }
-                    .disabled(bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                ToolbarItem(placement: .principal) {
+                    Text(statusText)
+                        .font(.caption.weight(appState.habitBannerMessage != nil ? .semibold : .medium))
+                        .foregroundStyle(appState.habitBannerMessage != nil ? palette.primary : palette.onSurfaceVariant)
+                        .lineLimit(1)
+                        .animation(.easeInOut(duration: 0.2), value: appState.habitBannerMessage)
+                }
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    if canUndo {
+                        Button { performUndo() } label: { Image(systemName: "arrow.uturn.backward") }
+                    }
+                    if canRedo {
+                        Button { performRedo() } label: { Image(systemName: "arrow.uturn.forward") }
+                    }
+                    Button {
+                        starred.toggle()
+                        markDirty()
+                    } label: {
+                        Image(systemName: starred ? "star.fill" : "star")
+                            .foregroundStyle(starred ? palette.tertiary : palette.onSurfaceVariant)
+                    }
+                    Button {
+                        saveAndClose()
+                    } label: {
+                        Image(systemName: "checkmark")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(palette.primary)
+                    }
+                    Menu {
+                        Button(role: .destructive) {
+                            confirmingDelete = true
+                        } label: {
+                            Label("Delete entry", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
                 }
             }
             .onAppear {
-                populateFields()
+                undoStack.reset(bodyText)
+                syncUndoFlags()
+                if journalId.isEmpty || !appState.notebooks.contains(where: { $0.id == journalId }) {
+                    journalId = appState.defaultJournalId
+                }
+            }
+            .onDisappear {
+                autosaveTask?.cancel()
+                if voiceRecorder.isRecording { voiceRecorder.cancel() }
+            }
+            .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItems, maxSelectionCount: 10, matching: .images)
+            .onChange(of: selectedPhotoItems) { items in
+                guard !items.isEmpty else { return }
+                Task {
+                    await importPickedPhotos(items)
+                    selectedPhotoItems = []
+                }
+            }
+            .sheet(isPresented: $showingCamera) {
+                CameraImagePicker { data in
+                    attachPhotoData(data)
+                }
+            }
+            .sheet(isPresented: $showingDatePicker) {
+                DatePickerSheetView(millis: $createdAt, zoneId: zoneId, mode: .date) { markDirty() }
+                    .journalTheme(appState.settings)
+            }
+            .sheet(isPresented: $showingTimePicker) {
+                DatePickerSheetView(millis: $createdAt, zoneId: zoneId, mode: .time) { markDirty() }
+                    .journalTheme(appState.settings)
+            }
+            .sheet(isPresented: $showingMoodPicker) {
+                MoodPickerSheetView(mood: $mood) {
+                    markDirty()
+                    showingMoodPicker = false
+                }
+                .journalTheme(appState.settings)
+            }
+            .sheet(isPresented: $showingPeopleDialog) {
+                ChipInputSheetView(
+                    title: "People",
+                    placeholder: "Add a person",
+                    suggestionsHeader: "People you've mentioned",
+                    isTag: false,
+                    selected: $people,
+                    suggestions: appState.peopleCounts.map(\.person)
+                ) { markDirty() }
+                .journalTheme(appState.settings)
+            }
+            .sheet(isPresented: $showingTagsDialog) {
+                ChipInputSheetView(
+                    title: "Tags",
+                    placeholder: "Add a tag",
+                    suggestionsHeader: "Your other tags",
+                    isTag: true,
+                    selected: $tags,
+                    suggestions: appState.tagCounts.map(\.tag)
+                ) { markDirty() }
+                .journalTheme(appState.settings)
+            }
+            .sheet(isPresented: $showingTemplateSheet) {
+                TemplatePickerSheetView(templates: appState.allTemplates) { tmpl in
+                    applyTemplate(tmpl)
+                    showingTemplateSheet = false
+                }
+                .journalTheme(appState.settings)
+            }
+            .sheet(isPresented: $showingPromptDialog) {
+                PromptPickerSheetView { prompt in
+                    let prefix = bodyText.isEmpty ? "" : "\n\n"
+                    bodyText += "\(prefix)> \(prompt)\n\n"
+                    let len = (bodyText as NSString).length
+                    selectionRange = NSRange(location: len, length: 0)
+                    undoStack.push(bodyText)
+                    syncUndoFlags()
+                    markDirty()
+                    showingPromptDialog = false
+                }
+                .journalTheme(appState.settings)
+            }
+            .sheet(isPresented: $showingRecordDialog) {
+                VoiceRecordSheetView(recorder: voiceRecorder) { data, duration in
+                    attachAudioData(data, durationMs: duration)
+                    showingRecordDialog = false
+                } onCancel: {
+                    voiceRecorder.cancel()
+                    showingRecordDialog = false
+                }
+                .journalTheme(appState.settings)
+            }
+            .alert("Delete this entry?", isPresented: $confirmingDelete) {
+                Button("Delete", role: .destructive) {
+                    autosaveTask?.cancel()
+                    if persisted {
+                        appState.trashEntries(ids: [entryId])
+                    } else {
+                        for a in attachments { appState.repository.deleteMedia(fileName: a.fileName) }
+                    }
+                    dismiss()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("It moves to the trash, where it stays for 30 days.")
+            }
+            .alert("Notice", isPresented: Binding(get: { transientAlert != nil }, set: { if !$0 { transientAlert = nil } })) {
+                Button("OK") { transientAlert = nil }
+            } message: {
+                Text(transientAlert ?? "")
             }
         }
     }
 
-    private var formattingBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                Button("H1") { appendSnippet("# ") }
-                Button("H2") { appendSnippet("## ") }
-                Button(action: { appendSnippet("**bold**") }) {
-                    Image(systemName: "bold")
-                }
-                Button(action: { appendSnippet("*italic*") }) {
-                    Image(systemName: "italic")
-                }
-                Button(action: { appendSnippet("\n- ") }) {
-                    Image(systemName: "list.bullet")
-                }
-                Button(action: { appendSnippet("\n1. ") }) {
-                    Image(systemName: "list.number")
-                }
-                Button(action: { appendSnippet("\n> ") }) {
-                    Image(systemName: "quote.opening")
+    // MARK: - Top Metadata Chips
+
+    private var journalPickerChip: some View {
+        let nb = appState.notebook(for: journalId) ?? appState.notebooks.first
+        return Menu {
+            ForEach(appState.notebooks) { item in
+                Button {
+                    journalId = item.id
+                    markDirty()
+                } label: {
+                    Label(item.name, systemImage: item.id == journalId ? "checkmark" : "book")
                 }
             }
-            .font(.subheadline)
-            .foregroundColor(.primary)
-            .padding(.horizontal)
+        } label: {
+            HStack(spacing: 6) {
+                ColorDot(color: Color(argb: nb?.color ?? JournalPalettes.journalColors[0]), size: 9)
+                Text(nb?.name ?? "Journal")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(palette.onSurface)
+            }
+            .padding(.horizontal, 10)
             .padding(.vertical, 6)
+            .background(palette.surfaceContainerHigh)
+            .clipShape(Capsule())
         }
-        .background(Color(UIColor.secondarySystemBackground))
+        .disabled(appState.notebooks.count <= 1)
     }
 
-    private func appendSnippet(_ snippet: String) {
-        bodyText.append(snippet)
+    private var dateChip: some View {
+        Button { showingDatePicker = true } label: {
+            Text(JournalFmt.date(createdAt, zoneId: zoneId))
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.onSurface)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(palette.surfaceContainerHigh)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
-    private func populateFields() {
-        if let e = entry {
-            journalId = e.journalId
-            title = e.title
-            bodyText = e.body
-            mood = e.mood
-            starred = e.starred
-            tagsText = e.tags.joined(separator: ", ")
-            peopleText = e.people.joined(separator: ", ")
-            placeName = e.placeName
-            weather = e.weather
-        } else if let t = template {
-            journalId = state.selectedNotebookId ?? state.notebooks.first?.id ?? "personal"
-            title = t.title
-            bodyText = t.body
-            tagsText = t.tags.joined(separator: ", ")
-        } else {
-            journalId = state.selectedNotebookId ?? state.notebooks.first?.id ?? "personal"
+    private var timeChip: some View {
+        Button { showingTimePicker = true } label: {
+            Text(JournalFmt.time(createdAt, zoneId: zoneId))
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.onSurface)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(palette.surfaceContainerHigh)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Two-Row Sticky Bottom Toolbar (commit 7fbcc47)
+
+    private var twoRowToolbar: some View {
+        VStack(spacing: 0) {
+            Divider().overlay(palette.outlineVariant.opacity(0.5))
+            // Row 1: Media & metadata tools
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    toolButton("photo.on.rectangle.angled", "Add photos") {
+                        appState.lockManager.expectExternalScreen()
+                        showingPhotoPicker = true
+                    }
+                    toolButton("camera", "Take photo") {
+                        appState.lockManager.expectExternalScreen()
+                        showingCamera = true
+                    }
+                    toolButton("mic", "Voice note") {
+                        showingRecordDialog = true
+                        voiceRecorder.startRecording()
+                    }
+                    toolButton("face.smiling", "Mood") { showingMoodPicker = true }
+                    toolButton("person", "People") { showingPeopleDialog = true }
+                    toolButton("tag", "Tags") { showingTagsDialog = true }
+                    if locating {
+                        ProgressView()
+                            .frame(width: 40, height: 38)
+                    } else {
+                        toolButton("location", "Location") { fetchLocation() }
+                    }
+                    toolButton("doc.text.badge.plus", "Template") { showingTemplateSheet = true }
+                    toolButton("lightbulb", "Prompt") { showingPromptDialog = true }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+            }
+
+            Divider().overlay(palette.outlineVariant.opacity(0.35))
+
+            // Row 2: Selection/cursor-aware Markdown formatting tools
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    toolButton("bold", "Bold") { applyMdEdit(MdEdit.wrap(text: bodyText, start: selectionRange.location, end: selectionRange.location + selectionRange.length, marker: "**")) }
+                    toolButton("italic", "Italic") { applyMdEdit(MdEdit.wrap(text: bodyText, start: selectionRange.location, end: selectionRange.location + selectionRange.length, marker: "*")) }
+                    toolButton("textformat.size", "Heading") { applyMdEdit(MdEdit.cycleHeading(text: bodyText, cursor: selectionRange.location)) }
+                    toolButton("list.bullet", "Bulleted list") { applyMdEdit(MdEdit.prefixLines(text: bodyText, start: selectionRange.location, end: selectionRange.location + selectionRange.length, prefix: "- ")) }
+                    toolButton("list.number", "Numbered list") { applyMdEdit(MdEdit.prefixLines(text: bodyText, start: selectionRange.location, end: selectionRange.location + selectionRange.length, prefix: "1. ")) }
+                    toolButton("checklist", "Checklist") { applyMdEdit(MdEdit.prefixLines(text: bodyText, start: selectionRange.location, end: selectionRange.location + selectionRange.length, prefix: "- [ ] ")) }
+                    toolButton("text.quote", "Quote") { applyMdEdit(MdEdit.prefixLines(text: bodyText, start: selectionRange.location, end: selectionRange.location + selectionRange.length, prefix: "> ")) }
+                    toolButton("link", "Link") { applyMdEdit(MdEdit.link(text: bodyText, start: selectionRange.location, end: selectionRange.location + selectionRange.length)) }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+            }
+        }
+        .background(palette.surfaceContainer)
+    }
+
+    private func toolButton(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 17))
+                .foregroundStyle(palette.onSurfaceVariant)
+                .frame(width: 40, height: 38)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    // MARK: - Editing, Smart List Continuation, Undo/Redo, Autosave
+
+    private func handleBodyEdited(oldText: String, newText: String, newSelection: NSRange) {
+        let oldNS = oldText as NSString
+        let newNS = newText as NSString
+        // Smart list continuation when user inserts a single newline
+        if newNS.length == oldNS.length + 1 && newSelection.length == 0 && newSelection.location > 0 && newNS.character(at: newSelection.location - 1) == 10 {
+            if let cont = MdEdit.continueList(text: newText, cursor: newSelection.location) {
+                bodyText = cont.text
+                selectionRange = cont.range
+                undoStack.push(cont.text)
+                syncUndoFlags()
+                markDirty()
+                return
+            }
+        }
+        bodyText = newText
+        selectionRange = newSelection
+        if newText != oldText {
+            undoStack.push(newText)
+            syncUndoFlags()
+            markDirty()
         }
     }
 
-    private func saveEntry() {
-        let tagsList = tagsText.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        let peopleList = peopleText.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    private func applyMdEdit(_ edit: TextEdit) {
+        bodyText = edit.text
+        selectionRange = edit.range
+        undoStack.push(edit.text)
+        syncUndoFlags()
+        markDirty()
+    }
 
-        if let existing = entry {
-            let updated = JournalEntry(
-                id: existing.id,
-                journalId: journalId,
-                title: title,
-                body: bodyText,
-                createdAt: existing.createdAt,
-                dayEpoch: existing.dayEpoch,
-                hour: existing.hour,
-                mood: mood,
-                starred: starred,
-                placeName: placeName,
-                weather: weather,
-                tags: tagsList,
-                people: peopleList
+    private func performUndo() {
+        guard let prev = undoStack.undo() else { return }
+        bodyText = prev
+        selectionRange = NSRange(location: (prev as NSString).length, length: 0)
+        syncUndoFlags()
+        markDirty()
+    }
+
+    private func performRedo() {
+        guard let next = undoStack.redo() else { return }
+        bodyText = next
+        selectionRange = NSRange(location: (next as NSString).length, length: 0)
+        syncUndoFlags()
+        markDirty()
+    }
+
+    private func syncUndoFlags() {
+        canUndo = undoStack.canUndo
+        canRedo = undoStack.canRedo
+    }
+
+    private func buildEntry() -> JournalEntry {
+        // Merge explicit tags with any inline #hashtags typed in body
+        var mergedTags = tags
+        for ht in Md.hashtags(bodyText) where !mergedTags.contains(ht) {
+            mergedTags.append(ht)
+        }
+        return JournalEntry(
+            id: entryId,
+            journalId: journalId,
+            title: title.replacingOccurrences(of: "\n", with: " "),
+            body: bodyText,
+            createdAt: createdAt,
+            zoneId: zoneId,
+            mood: mood,
+            starred: starred,
+            placeName: placeName,
+            latitude: latitude,
+            longitude: longitude,
+            weather: weather,
+            tags: mergedTags,
+            people: people,
+            attachments: attachments,
+            deletedAt: nil
+        )
+    }
+
+    private func markDirty() {
+        userChanged = true
+        saveStatus = .dirty
+        autosaveTask?.cancel()
+        autosaveTask = Task {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            persistNow()
+        }
+    }
+
+    private func persistNow() {
+        let draft = buildEntry()
+        if (draft.isBlank || !userChanged) && !persisted {
+            saveStatus = .idle
+            return
+        }
+        appState.saveEntry(draft)
+        persisted = true
+        saveStatus = .saved
+    }
+
+    private func saveAndClose() {
+        autosaveTask?.cancel()
+        if voiceRecorder.isRecording { voiceRecorder.cancel() }
+        if userChanged {
+            let draft = buildEntry()
+            if draft.isBlank {
+                if persisted {
+                    if isExisting { appState.trashEntries(ids: [entryId]) }
+                    else { appState.permanentlyDeleteEntries(ids: [entryId]) }
+                }
+            } else {
+                appState.saveEntry(draft)
+                persisted = true
+            }
+        }
+        dismiss()
+    }
+
+    // MARK: - Attachments, Templates, Location
+
+    private func importPickedPhotos(_ items: [PhotosPickerItem]) async {
+        for item in items {
+            if let data = try? await item.loadTransferable(type: Data.self) {
+                let finalData: Data
+                if let img = UIImage(data: data), let compressed = ImageCompressor.compress(img) {
+                    finalData = compressed
+                } else {
+                    finalData = data
+                }
+                attachPhotoData(finalData)
+            }
+        }
+    }
+
+    private func attachPhotoData(_ data: Data) {
+        if let fileName = try? appState.repository.saveMedia(data: data, fileExtension: "jpg") {
+            let att = JournalAttachment(
+                entryId: entryId,
+                kind: .photo,
+                fileName: fileName,
+                mime: "image/jpeg",
+                sizeBytes: Int64(data.count),
+                sortOrder: attachments.count
             )
-            state.saveEntry(updated)
-        } else {
-            let newE = JournalEntry(
-                journalId: journalId,
-                title: title,
-                body: bodyText,
-                mood: mood,
-                starred: starred,
-                placeName: placeName,
-                weather: weather,
-                tags: tagsList,
-                people: peopleList
-            )
-            state.saveEntry(newE)
+            attachments.append(att)
+            markDirty()
         }
+    }
+
+    private func attachAudioData(_ data: Data, durationMs: Int64) {
+        if let fileName = try? appState.repository.saveMedia(data: data, fileExtension: "m4a") {
+            let att = JournalAttachment(
+                entryId: entryId,
+                kind: .audio,
+                fileName: fileName,
+                mime: "audio/mp4",
+                sizeBytes: Int64(data.count),
+                durationMs: durationMs,
+                sortOrder: attachments.count
+            )
+            attachments.append(att)
+            markDirty()
+        }
+    }
+
+    private func removeAttachment(_ att: JournalAttachment) {
+        attachments.removeAll { $0.id == att.id }
+        appState.repository.deleteMedia(fileName: att.fileName)
+        markDirty()
+    }
+
+    private func applyTemplate(_ tmpl: JournalTemplate) {
+        let targetDate = Date(timeIntervalSince1970: Double(createdAt) / 1000.0)
+        if title.trimmingCharacters(in: .whitespaces).isEmpty {
+            title = Templates.fill(tmpl.title, at: targetDate)
+        }
+        let filledBody = Templates.fill(tmpl.body, at: targetDate)
+        bodyText = bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? filledBody
+            : bodyText + "\n\n" + filledBody
+        for t in tmpl.tags where !tags.contains(t) {
+            tags.append(t)
+        }
+        let len = (bodyText as NSString).length
+        selectionRange = NSRange(location: len, length: 0)
+        undoStack.push(bodyText)
+        syncUndoFlags()
+        markDirty()
+    }
+
+    private func fetchLocation() {
+        locating = true
+        Task {
+            defer { locating = false }
+            do {
+                let res = try await locationFetcher.fetch(includeWeather: appState.settings.weatherLookup)
+                placeName = res.placeName
+                latitude = res.latitude
+                longitude = res.longitude
+                if !res.weather.isEmpty { weather = res.weather }
+                markDirty()
+            } catch {
+                transientAlert = error.localizedDescription
+            }
+        }
+    }
+}
+
+// MARK: - Cursor-Aware UITextView Wrapper (Selection + Auto-Sizing + Keep Cursor Visible)
+
+private struct CursorAwareTextView: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var selection: NSRange
+    let font: UIFont
+    let textColor: UIColor
+    let tintColor: UIColor
+    let placeholder: String
+    let placeholderColor: UIColor
+    let onTextEdited: (String, String, NSRange) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let tv = SelfSizingTextView()
+        tv.isScrollEnabled = false
+        tv.backgroundColor = .clear
+        tv.font = font
+        tv.textColor = textColor
+        tv.tintColor = tintColor
+        tv.textContainerInset = UIEdgeInsets(top: 6, left: 0, bottom: 24, right: 0)
+        tv.textContainer.lineFragmentPadding = 0
+        tv.autocapitalizationType = .sentences
+        tv.autocorrectionType = .yes
+        tv.delegate = context.coordinator
+        tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let ph = UILabel()
+        ph.text = placeholder
+        ph.font = font
+        ph.textColor = placeholderColor
+        ph.translatesAutoresizingMaskIntoConstraints = false
+        tv.addSubview(ph)
+        NSLayoutConstraint.activate([
+            ph.topAnchor.constraint(equalTo: tv.topAnchor, constant: 6),
+            ph.leadingAnchor.constraint(equalTo: tv.leadingAnchor),
+        ])
+        context.coordinator.placeholderLabel = ph
+        tv.text = text
+        ph.isHidden = !text.isEmpty
+        return tv
+    }
+
+    func updateUIView(_ tv: UITextView, context: Context) {
+        context.coordinator.parent = self
+        tv.font = font
+        tv.textColor = textColor
+        tv.tintColor = tintColor
+        context.coordinator.placeholderLabel?.font = font
+        context.coordinator.placeholderLabel?.textColor = placeholderColor
+
+        if tv.text != text {
+            context.coordinator.isProgrammaticUpdate = true
+            tv.text = text
+            context.coordinator.isProgrammaticUpdate = false
+        }
+        let clampedLoc = max(0, min(selection.location, (tv.text as NSString).length))
+        let clampedLen = max(0, min(selection.length, (tv.text as NSString).length - clampedLoc))
+        let targetRange = NSRange(location: clampedLoc, length: clampedLen)
+        if tv.selectedRange != targetRange {
+            context.coordinator.isProgrammaticUpdate = true
+            tv.selectedRange = targetRange
+            context.coordinator.isProgrammaticUpdate = false
+        }
+        context.coordinator.placeholderLabel?.isHidden = !tv.text.isEmpty
+        tv.invalidateIntrinsicContentSize()
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: CursorAwareTextView
+        var placeholderLabel: UILabel?
+        var isProgrammaticUpdate = false
+        var lastText: String
+
+        init(_ parent: CursorAwareTextView) {
+            self.parent = parent
+            self.lastText = parent.text
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            placeholderLabel?.isHidden = !textView.text.isEmpty
+            guard !isProgrammaticUpdate else { return }
+            let old = lastText
+            let current = textView.text ?? ""
+            lastText = current
+            let sel = textView.selectedRange
+            parent.onTextEdited(old, current, sel)
+            lastText = parent.text
+            textView.invalidateIntrinsicContentSize()
+        }
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            guard !isProgrammaticUpdate else { return }
+            let sel = textView.selectedRange
+            if parent.selection != sel {
+                DispatchQueue.main.async {
+                    self.parent.selection = sel
+                }
+            }
+        }
+    }
+}
+
+private final class SelfSizingTextView: UITextView {
+    override var intrinsicContentSize: CGSize {
+        let width = bounds.width > 0 ? bounds.width : UIScreen.main.bounds.width - 40
+        let fitting = sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: UIView.noIntrinsicMetric, height: max(220, fitting.height))
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        invalidateIntrinsicContentSize()
+    }
+}
+
+// MARK: - Editor Support Sheets
+
+private struct DatePickerSheetView: View {
+    enum Mode { case date, time }
+    @Environment(\.journalPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
+    @Binding var millis: Int64
+    let zoneId: String
+    let mode: Mode
+    let onChanged: () -> Void
+    @State private var picked: Date
+
+    init(millis: Binding<Int64>, zoneId: String, mode: Mode, onChanged: @escaping () -> Void) {
+        self._millis = millis
+        self.zoneId = zoneId
+        self.mode = mode
+        self.onChanged = onChanged
+        self._picked = State(initialValue: Date(timeIntervalSince1970: Double(millis.wrappedValue) / 1000.0))
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack {
+                if mode == .date {
+                    DatePicker("Date", selection: $picked, displayedComponents: .date)
+                        .datePickerStyle(.graphical)
+                        .padding()
+                } else {
+                    DatePicker("Time", selection: $picked, displayedComponents: .hourAndMinute)
+                        .datePickerStyle(.wheel)
+                        .labelsHidden()
+                        .padding()
+                }
+                Spacer()
+            }
+            .background(palette.background.ignoresSafeArea())
+            .navigationTitle(mode == .date ? "Entry date" : "Entry time")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") {
+                        let tz = EpochDay.timeZone(for: zoneId)
+                        if mode == .date {
+                            let newDay = EpochDay.from(date: picked, timeZone: tz)
+                            millis = EpochDay.withDay(existingMillis: millis, newDayEpoch: newDay, zoneId: zoneId)
+                        } else {
+                            let cal = EpochDay.calendar(for: zoneId)
+                            let hm = cal.dateComponents([.hour, .minute], from: picked)
+                            millis = EpochDay.withTime(existingMillis: millis, hour: hm.hour ?? 12, minute: hm.minute ?? 0, zoneId: zoneId)
+                        }
+                        onChanged()
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+private struct MoodPickerSheetView: View {
+    @Environment(\.journalPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
+    @Binding var mood: Mood
+    let onDone: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                MoodPickerRow(selection: $mood) { picked in
+                    if picked != .none { onDone() }
+                }
+                if mood != .none {
+                    Text(mood.label)
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(palette.moodColor(mood))
+                } else {
+                    Text("Tap a mood (tap again to clear)")
+                        .font(.subheadline)
+                        .foregroundStyle(palette.onSurfaceVariant)
+                }
+                Spacer()
+            }
+            .padding(24)
+            .background(palette.background.ignoresSafeArea())
+            .navigationTitle("How are you feeling?")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") { onDone() }
+                }
+            }
+        }
+        .presentationDetents([.height(230)])
+    }
+}
+
+private struct ChipInputSheetView: View {
+    @Environment(\.journalPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let placeholder: String
+    let suggestionsHeader: String
+    let isTag: Bool
+    @Binding var selected: [String]
+    let suggestions: [String]
+    let onChanged: () -> Void
+
+    @State private var input = ""
+
+    private var filteredSuggestions: [String] {
+        let q = input.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: "#", with: "")
+        return suggestions.filter { s in
+            !selected.contains(where: { $0.lowercased() == s.lowercased() }) &&
+                (q.isEmpty || s.lowercased().contains(q))
+        }.prefix(16).map { $0 }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        TextField(placeholder, text: $input)
+                            .textInputAutocapitalization(isTag ? .never : .words)
+                            .submitLabel(.done)
+                            .onSubmit { addFromInput() }
+                            .padding(10)
+                            .background(palette.surfaceContainerHigh)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        Button("Add") { addFromInput() }
+                            .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    Text("Separate several with commas")
+                        .font(.caption)
+                        .foregroundStyle(palette.onSurfaceVariant)
+
+                    if !selected.isEmpty {
+                        FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                            ForEach(selected, id: \.self) { item in
+                                if isTag {
+                                    TagChip(tag: item, selected: true, showRemove: true) {
+                                        selected.removeAll { $0 == item }
+                                        onChanged()
+                                    }
+                                } else {
+                                    PersonChip(person: item, selected: true, showRemove: true) {
+                                        selected.removeAll { $0 == item }
+                                        onChanged()
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if !filteredSuggestions.isEmpty {
+                        Text(suggestionsHeader)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.onSurfaceVariant)
+                            .padding(.top, 4)
+                        FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                            ForEach(filteredSuggestions, id: \.self) { item in
+                                if isTag {
+                                    TagChip(tag: item) { addOne(item) }
+                                } else {
+                                    PersonChip(person: item) { addOne(item) }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(20)
+            }
+            .background(palette.background.ignoresSafeArea())
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") {
+                        addFromInput()
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func addFromInput() {
+        let parsed = isTag ? TagNames.parse(input) : TagNames.parsePeople(input)
+        for item in parsed { addOne(item) }
+        input = ""
+    }
+
+    private func addOne(_ item: String) {
+        guard !selected.contains(where: { $0.lowercased() == item.lowercased() }) else { return }
+        selected.append(item)
+        onChanged()
+    }
+}
+
+private struct TemplatePickerSheetView: View {
+    @Environment(\.journalPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
+    let templates: [JournalTemplate]
+    let onPick: (JournalTemplate) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List(templates) { t in
+                Button {
+                    onPick(t)
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(t.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.onSurface)
+                        Text(Md.preview(t.body, max: 90))
+                            .font(.caption)
+                            .foregroundStyle(palette.onSurfaceVariant)
+                            .lineLimit(1)
+                    }
+                    .padding(.vertical, 2)
+                }
+                .listRowBackground(palette.surfaceContainer)
+            }
+            .scrollContentBackground(.hidden)
+            .background(palette.background.ignoresSafeArea())
+            .navigationTitle("Start from a template")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+private struct PromptPickerSheetView: View {
+    @Environment(\.journalPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
+    @State private var prompt = Prompts.random()
+    let onUse: (String) -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 20) {
+                Text(prompt)
+                    .font(.system(size: 19, design: .serif))
+                    .foregroundStyle(palette.onSurface)
+                    .multilineTextAlignment(.center)
+                    .padding()
+
+                HStack(spacing: 12) {
+                    Button("Another") {
+                        prompt = Prompts.random(not: prompt)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .background(palette.surfaceContainerHigh)
+                    .foregroundStyle(palette.onSurface)
+                    .clipShape(Capsule())
+
+                    Button("Write about this") {
+                        onUse(prompt)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .background(palette.primary)
+                    .foregroundStyle(palette.onPrimary)
+                    .clipShape(Capsule())
+                }
+                Spacer()
+            }
+            .padding(24)
+            .background(palette.background.ignoresSafeArea())
+            .navigationTitle("Need an idea?")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.height(260)])
+    }
+}
+
+private struct VoiceRecordSheetView: View {
+    @Environment(\.journalPalette) private var palette
+    @ObservedObject var recorder: VoiceRecorderController
+    let onStop: (Data, Int64) -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                ZStack {
+                    Circle()
+                        .fill(palette.errorContainer)
+                        .frame(width: 72, height: 72)
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 32))
+                        .foregroundStyle(palette.error)
+                }
+                Text(JournalFmt.duration(ms: recorder.elapsedMs))
+                    .font(.largeTitle.weight(.bold).monospacedDigit())
+                    .foregroundStyle(palette.onSurface)
+
+                if let err = recorder.errorMessage {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(palette.error)
+                        .multilineTextAlignment(.center)
+                }
+
+                HStack(spacing: 16) {
+                    Button("Discard", action: onCancel)
+                        .foregroundStyle(palette.onSurfaceVariant)
+                    Button {
+                        if let res = recorder.stopAndReturn() {
+                            onStop(res.data, res.durationMs)
+                        } else {
+                            onCancel()
+                        }
+                    } label: {
+                        Label("Stop and keep", systemImage: "stop.fill")
+                            .fontWeight(.semibold)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 10)
+                            .background(palette.primary)
+                            .foregroundStyle(palette.onPrimary)
+                            .clipShape(Capsule())
+                    }
+                }
+                Spacer()
+            }
+            .padding(24)
+            .background(palette.background.ignoresSafeArea())
+            .navigationTitle("Recording…")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.height(280)])
     }
 }

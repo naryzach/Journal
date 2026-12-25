@@ -10,15 +10,39 @@
 		A1000001 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000001 /* AppState.swift */; };
 		A1000002 /* JournalApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000002 /* JournalApp.swift */; };
 		A1000003 /* MainTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000003 /* MainTabView.swift */; };
-		A1000004 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000004 /* SettingsView.swift */; };
-		A1000005 /* TimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000005 /* TimelineView.swift */; };
-		A1000006 /* InsightsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000006 /* InsightsView.swift */; };
-		A1000007 /* EditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000007 /* EditorView.swift */; };
+		A1000004 /* TimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000004 /* TimelineView.swift */; };
+		A1000005 /* EntryDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000005 /* EntryDetailView.swift */; };
+		A1000006 /* EditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000006 /* EditorView.swift */; };
+		A1000007 /* CalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000007 /* CalendarView.swift */; };
 		A1000008 /* HabitsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000008 /* HabitsView.swift */; };
-		A1000009 /* CalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000009 /* CalendarView.swift */; };
-		A100000A /* Entities.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000A /* Entities.swift */; };
-		A100000B /* Insights.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000B /* Insights.swift */; };
-		A100000C /* JournalRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000C /* JournalRepository.swift */; };
+		A1000009 /* HabitEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000009 /* HabitEditorSheet.swift */; };
+		A100000A /* HabitDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000A /* HabitDetailSheet.swift */; };
+		A100000B /* InsightsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000B /* InsightsView.swift */; };
+		A100000C /* MoreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000C /* MoreView.swift */; };
+		A100000D /* BackupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000D /* BackupView.swift */; };
+		A100000E /* DataView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000E /* DataView.swift */; };
+		A100000F /* SettingsSubViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000F /* SettingsSubViews.swift */; };
+		A1000010 /* LockScreenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000010 /* LockScreenView.swift */; };
+		A1000011 /* JournalTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000011 /* JournalTheme.swift */; };
+		A1000012 /* JournalComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000012 /* JournalComponents.swift */; };
+		A1000013 /* ChartsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000013 /* ChartsView.swift */; };
+		A1000014 /* MarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000014 /* MarkdownView.swift */; };
+		A1000015 /* MediaComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000015 /* MediaComponents.swift */; };
+		A1000016 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000016 /* KeychainStore.swift */; };
+		A1000017 /* ReminderManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000017 /* ReminderManager.swift */; };
+		A1000018 /* AppLockManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000018 /* AppLockManager.swift */; };
+		A1000019 /* BackupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000019 /* BackupService.swift */; };
+		A100001A /* Entities.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100001A /* Entities.swift */; };
+		A100001B /* Insights.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100001B /* Insights.swift */; };
+		A100001C /* JournalRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100001C /* JournalRepository.swift */; };
+		A100001D /* EpochDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100001D /* EpochDay.swift */; };
+		A100001E /* Markdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100001E /* Markdown.swift */; };
+		A100001F /* Prompts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100001F /* Prompts.swift */; };
+		A1000020 /* JournalHabit.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000020 /* JournalHabit.swift */; };
+		A1000021 /* BackupCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000021 /* BackupCrypto.swift */; };
+		A1000022 /* PinnedTls.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000022 /* PinnedTls.swift */; };
+		A1000023 /* WebDavClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000023 /* WebDavClient.swift */; };
+		A1000024 /* ZipArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000024 /* ZipArchive.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -26,15 +50,39 @@
 		B1000001 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState.swift"; sourceTree = "<group>"; };
 		B1000002 /* JournalApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JournalApp.swift"; sourceTree = "<group>"; };
 		B1000003 /* MainTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/MainTabView.swift"; sourceTree = "<group>"; };
-		B1000004 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/SettingsView.swift"; sourceTree = "<group>"; };
-		B1000005 /* TimelineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/TimelineView.swift"; sourceTree = "<group>"; };
-		B1000006 /* InsightsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/InsightsView.swift"; sourceTree = "<group>"; };
-		B1000007 /* EditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/EditorView.swift"; sourceTree = "<group>"; };
+		B1000004 /* TimelineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/TimelineView.swift"; sourceTree = "<group>"; };
+		B1000005 /* EntryDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/EntryDetailView.swift"; sourceTree = "<group>"; };
+		B1000006 /* EditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/EditorView.swift"; sourceTree = "<group>"; };
+		B1000007 /* CalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/CalendarView.swift"; sourceTree = "<group>"; };
 		B1000008 /* HabitsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/HabitsView.swift"; sourceTree = "<group>"; };
-		B1000009 /* CalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/CalendarView.swift"; sourceTree = "<group>"; };
-		B100000A /* Entities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Models/Entities.swift"; sourceTree = "<group>"; };
-		B100000B /* Insights.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Models/Insights.swift"; sourceTree = "<group>"; };
-		B100000C /* JournalRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Storage/JournalRepository.swift"; sourceTree = "<group>"; };
+		B1000009 /* HabitEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/HabitEditorSheet.swift"; sourceTree = "<group>"; };
+		B100000A /* HabitDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/HabitDetailSheet.swift"; sourceTree = "<group>"; };
+		B100000B /* InsightsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/InsightsView.swift"; sourceTree = "<group>"; };
+		B100000C /* MoreView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/MoreView.swift"; sourceTree = "<group>"; };
+		B100000D /* BackupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/BackupView.swift"; sourceTree = "<group>"; };
+		B100000E /* DataView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/DataView.swift"; sourceTree = "<group>"; };
+		B100000F /* SettingsSubViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/SettingsSubViews.swift"; sourceTree = "<group>"; };
+		B1000010 /* LockScreenView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/LockScreenView.swift"; sourceTree = "<group>"; };
+		B1000011 /* JournalTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Theme/JournalTheme.swift"; sourceTree = "<group>"; };
+		B1000012 /* JournalComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Components/JournalComponents.swift"; sourceTree = "<group>"; };
+		B1000013 /* ChartsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Components/ChartsView.swift"; sourceTree = "<group>"; };
+		B1000014 /* MarkdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Components/MarkdownView.swift"; sourceTree = "<group>"; };
+		B1000015 /* MediaComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Components/MediaComponents.swift"; sourceTree = "<group>"; };
+		B1000016 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/KeychainStore.swift"; sourceTree = "<group>"; };
+		B1000017 /* ReminderManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/ReminderManager.swift"; sourceTree = "<group>"; };
+		B1000018 /* AppLockManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/AppLockManager.swift"; sourceTree = "<group>"; };
+		B1000019 /* BackupService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Services/BackupService.swift"; sourceTree = "<group>"; };
+		B100001A /* Entities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Models/Entities.swift"; sourceTree = "<group>"; };
+		B100001B /* Insights.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Models/Insights.swift"; sourceTree = "<group>"; };
+		B100001C /* JournalRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Storage/JournalRepository.swift"; sourceTree = "<group>"; };
+		B100001D /* EpochDay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/EpochDay.swift"; sourceTree = "<group>"; };
+		B100001E /* Markdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Markdown.swift"; sourceTree = "<group>"; };
+		B100001F /* Prompts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/Prompts.swift"; sourceTree = "<group>"; };
+		B1000020 /* JournalHabit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Core/JournalHabit.swift"; sourceTree = "<group>"; };
+		B1000021 /* BackupCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Backup/BackupCrypto.swift"; sourceTree = "<group>"; };
+		B1000022 /* PinnedTls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Backup/PinnedTls.swift"; sourceTree = "<group>"; };
+		B1000023 /* WebDavClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Backup/WebDavClient.swift"; sourceTree = "<group>"; };
+		B1000024 /* ZipArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Backup/ZipArchive.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -80,12 +128,28 @@
 				B1000001 /* AppState.swift */,
 				B1000002 /* JournalApp.swift */,
 				B1000003 /* MainTabView.swift */,
-				B1000004 /* SettingsView.swift */,
-				B1000005 /* TimelineView.swift */,
-				B1000006 /* InsightsView.swift */,
-				B1000007 /* EditorView.swift */,
+				B1000004 /* TimelineView.swift */,
+				B1000005 /* EntryDetailView.swift */,
+				B1000006 /* EditorView.swift */,
+				B1000007 /* CalendarView.swift */,
 				B1000008 /* HabitsView.swift */,
-				B1000009 /* CalendarView.swift */,
+				B1000009 /* HabitEditorSheet.swift */,
+				B100000A /* HabitDetailSheet.swift */,
+				B100000B /* InsightsView.swift */,
+				B100000C /* MoreView.swift */,
+				B100000D /* BackupView.swift */,
+				B100000E /* DataView.swift */,
+				B100000F /* SettingsSubViews.swift */,
+				B1000010 /* LockScreenView.swift */,
+				B1000011 /* JournalTheme.swift */,
+				B1000012 /* JournalComponents.swift */,
+				B1000013 /* ChartsView.swift */,
+				B1000014 /* MarkdownView.swift */,
+				B1000015 /* MediaComponents.swift */,
+				B1000016 /* KeychainStore.swift */,
+				B1000017 /* ReminderManager.swift */,
+				B1000018 /* AppLockManager.swift */,
+				B1000019 /* BackupService.swift */,
 			);
 			name = JournalApp;
 			path = JournalApp;
@@ -94,9 +158,17 @@
 		E1000005 /* JournalKit */ = {
 			isa = PBXGroup;
 			children = (
-				B100000A /* Entities.swift */,
-				B100000B /* Insights.swift */,
-				B100000C /* JournalRepository.swift */,
+				B100001A /* Entities.swift */,
+				B100001B /* Insights.swift */,
+				B100001C /* JournalRepository.swift */,
+				B100001D /* EpochDay.swift */,
+				B100001E /* Markdown.swift */,
+				B100001F /* Prompts.swift */,
+				B1000020 /* JournalHabit.swift */,
+				B1000021 /* BackupCrypto.swift */,
+				B1000022 /* PinnedTls.swift */,
+				B1000023 /* WebDavClient.swift */,
+				B1000024 /* ZipArchive.swift */,
 			);
 			name = JournalKit;
 			path = JournalKit;
@@ -162,15 +234,39 @@
 				A1000001 /* AppState.swift in Sources */,
 				A1000002 /* JournalApp.swift in Sources */,
 				A1000003 /* MainTabView.swift in Sources */,
-				A1000004 /* SettingsView.swift in Sources */,
-				A1000005 /* TimelineView.swift in Sources */,
-				A1000006 /* InsightsView.swift in Sources */,
-				A1000007 /* EditorView.swift in Sources */,
+				A1000004 /* TimelineView.swift in Sources */,
+				A1000005 /* EntryDetailView.swift in Sources */,
+				A1000006 /* EditorView.swift in Sources */,
+				A1000007 /* CalendarView.swift in Sources */,
 				A1000008 /* HabitsView.swift in Sources */,
-				A1000009 /* CalendarView.swift in Sources */,
-				A100000A /* Entities.swift in Sources */,
-				A100000B /* Insights.swift in Sources */,
-				A100000C /* JournalRepository.swift in Sources */,
+				A1000009 /* HabitEditorSheet.swift in Sources */,
+				A100000A /* HabitDetailSheet.swift in Sources */,
+				A100000B /* InsightsView.swift in Sources */,
+				A100000C /* MoreView.swift in Sources */,
+				A100000D /* BackupView.swift in Sources */,
+				A100000E /* DataView.swift in Sources */,
+				A100000F /* SettingsSubViews.swift in Sources */,
+				A1000010 /* LockScreenView.swift in Sources */,
+				A1000011 /* JournalTheme.swift in Sources */,
+				A1000012 /* JournalComponents.swift in Sources */,
+				A1000013 /* ChartsView.swift in Sources */,
+				A1000014 /* MarkdownView.swift in Sources */,
+				A1000015 /* MediaComponents.swift in Sources */,
+				A1000016 /* KeychainStore.swift in Sources */,
+				A1000017 /* ReminderManager.swift in Sources */,
+				A1000018 /* AppLockManager.swift in Sources */,
+				A1000019 /* BackupService.swift in Sources */,
+				A100001A /* Entities.swift in Sources */,
+				A100001B /* Insights.swift in Sources */,
+				A100001C /* JournalRepository.swift in Sources */,
+				A100001D /* EpochDay.swift in Sources */,
+				A100001E /* Markdown.swift in Sources */,
+				A100001F /* Prompts.swift in Sources */,
+				A1000020 /* JournalHabit.swift in Sources */,
+				A1000021 /* BackupCrypto.swift in Sources */,
+				A1000022 /* PinnedTls.swift in Sources */,
+				A1000023 /* WebDavClient.swift in Sources */,
+				A1000024 /* ZipArchive.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -236,6 +332,11 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Journal;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Take photos to attach to your journal entries.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Unlock your private journal with Face ID.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Optionally tag your journal entries with your place and local weather.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record voice notes to attach to your journal entries.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Pick photos to attach to your journal entries.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
@@ -244,7 +345,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ryangustafson.Journal;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -260,6 +361,11 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Journal;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Take photos to attach to your journal entries.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Unlock your private journal with Face ID.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Optionally tag your journal entries with your place and local weather.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record voice notes to attach to your journal entries.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Pick photos to attach to your journal entries.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
@@ -268,7 +374,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ryangustafson.Journal;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
