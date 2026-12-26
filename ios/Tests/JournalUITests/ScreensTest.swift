@@ -59,16 +59,25 @@ final class ScreensTest: XCTestCase {
 
     /// Scrolls down to the element first, when asked to.
     private func tap(_ element: XCUIElement, _ name: String, scroll: Bool = false, line: UInt = #line) {
-        if scroll {
-            for _ in 0..<12 where !(element.exists && element.isHittable) { app.swipeUp(velocity: .slow) }
-            // Half under the tab bar it counts as reachable, but the tap would go to the bar.
-            if element.exists, element.frame.maxY > app.frame.height - 110 { app.swipeUp(velocity: .slow) }
-        }
+        if scroll { reach(element) }
         guard element.waitForExistence(timeout: 5) else {
             picture("99-missing-\(line)")
             return XCTFail("There is no \(name)", line: line)
         }
         element.tap()
+    }
+
+    /// Pulls the page up in steps until the middle of the element is free, and back down if it wasn't there.
+    private func reach(_ element: XCUIElement) {
+        func isFree() -> Bool {
+            element.exists && element.isHittable && element.frame.midY < app.frame.height - 110 && element.frame.midY > 90
+        }
+        for (from, to) in [(0.55, 0.2), (0.3, 0.6)] {
+            for _ in 0..<16 where !isFree() {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from)).press(forDuration: 0.05,
+                    thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)), withVelocity: .default, thenHoldForDuration: 0.1)
+            }
+        }
     }
 
     /// Types into a field, in place of what is there.
@@ -266,9 +275,9 @@ final class ScreensTest: XCTestCase {
         tap("Mood")
         see("How are you feeling?")
         picture("07-mood", after: 1)
+        // Choosing one closes the sheet.
         tap("Good")
-        tapTop("Done")
-        Thread.sleep(forTimeInterval: 1)
+        Thread.sleep(forTimeInterval: 1.5)
         tap("Tags")
         picture("08-tags", after: 1)
         app.typeTextIntoFocused("outside, Morning Walk", field: app.textFields.element(boundBy: app.textFields.count - 1))
@@ -326,7 +335,7 @@ final class ScreensTest: XCTestCase {
         tapTop("Done")
         see("Anna")
         picture("16-changed", after: 1)
-        tap("More")
+        tap("More actions")
         picture("17-menu", after: 1)
         tap("Share as PDF")
         picture("18-pdf", after: 4)
@@ -345,7 +354,7 @@ final class ScreensTest: XCTestCase {
         picture("21-prompt", after: 1)
         tapTop("Write about this")
         Thread.sleep(forTimeInterval: 1)
-        tap("More")
+        tap("More actions")
         tap("Delete entry")
         answer("Delete")
         Thread.sleep(forTimeInterval: 1.5)
@@ -366,11 +375,12 @@ final class ScreensTest: XCTestCase {
         tap("Photo 1 of 3")
         picture("33-photo", after: 1.5)
         app.swipeLeft()
-        picture("34-photo-2", after: 1)
+        picture("34-photo-2", after: 2)
+        XCTAssertEqual(app.images["Photo 2 of 3"].firstMatch.frame.minX, 0, accuracy: 2, "The photo stopped halfway")
         tap("Close")
         Thread.sleep(forTimeInterval: 1)
         tap("#outside", scroll: true)
-        see("entries")
+        XCTAssertTrue(app.navigationBars["#outside"].waitForExistence(timeout: 5), "The page of the tag did not open")
         picture("35-tag", after: 1)
         swipeBack()
         XCTAssertTrue(button("Edit").waitForExistence(timeout: 5), "The swipe did not go back to the entry")
@@ -601,7 +611,7 @@ final class ScreensTest: XCTestCase {
         type("open sesame", into: "Passphrase")
         type("open sesame", into: "The same again")
         tap("Save the passphrase", scroll: true)
-        see("Change the passphrase")
+        XCTAssertTrue(button("Change the passphrase").waitForExistence(timeout: 5), "The passphrase was not saved")
         picture("104-encrypted", after: 0.5)
         for _ in 0..<4 { app.swipeDown() }
         tap("Back up now")

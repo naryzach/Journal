@@ -490,7 +490,7 @@ public struct TimelineView: View {
                         EntryDetailView(entryId: e.id)
                     } label: {
                         HStack(spacing: 10) {
-                            Text("\(y)")
+                            Text(String(y))
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(palette.onSurface)
                             Text(e.title.isEmpty ? (e.preview.isEmpty ? "Photo" : e.preview) : e.title)

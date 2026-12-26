@@ -250,6 +250,9 @@ public struct DateBadge: View {
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(palette.onSurfaceVariant)
         }
+        // Large letters get smaller here before they break in two.
+        .lineLimit(1)
+        .minimumScaleFactor(0.4)
         .frame(width: 44)
     }
 }
@@ -384,6 +387,7 @@ public struct StatTile: View {
                 .font(.caption.weight(.medium))
                 .foregroundStyle(palette.onSurfaceVariant)
                 .lineLimit(1)
+                .minimumScaleFactor(0.6)
             Text(value)
                 .font(.title2.weight(.bold))
                 .monospacedDigit()
@@ -395,6 +399,7 @@ public struct StatTile: View {
                     .font(.caption2)
                     .foregroundStyle(palette.onSurfaceVariant)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.6)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

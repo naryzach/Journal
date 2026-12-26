@@ -274,7 +274,7 @@ public struct EntryDetailView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
-                            .accessibilityLabel("More")
+                            .accessibilityLabel("More actions")
                     }
                 }
             }

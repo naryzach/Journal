@@ -387,7 +387,7 @@ public struct EditorView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
-                            .accessibilityLabel("More")
+                            .accessibilityLabel("More actions")
                     }
                 }
             }
@@ -591,7 +591,7 @@ public struct EditorView: View {
                     } else {
                         toolButton("location", "Location") { fetchLocation() }
                     }
-                    toolButton("doc.text.badge.plus", "Template") { showingTemplateSheet = true }
+                    toolButton("doc.badge.plus", "Template") { showingTemplateSheet = true }
                     toolButton("lightbulb", "Prompt") { showingPromptDialog = true }
                 }
                 .padding(.horizontal, 6)
@@ -1030,6 +1030,7 @@ private struct DatePickerSheetView: View {
                         .datePickerStyle(.wheel)
                         .labelsHidden()
                         .padding()
+                        .frame(maxWidth: .infinity)
                 }
             }
             // The entry keeps the time zone it was written in.
@@ -1087,6 +1088,7 @@ private struct MoodPickerSheetView: View {
                 Spacer()
             }
             .padding(24)
+            .frame(maxWidth: .infinity)
             .background(palette.background.ignoresSafeArea())
             .navigationTitle("How are you feeling?")
             .navigationBarTitleDisplayMode(.inline)
@@ -1282,6 +1284,7 @@ private struct PromptPickerSheetView: View {
                 Spacer()
             }
             .padding(24)
+            .frame(maxWidth: .infinity)
             .background(palette.background.ignoresSafeArea())
             .navigationTitle("Need an idea?")
             .navigationBarTitleDisplayMode(.inline)
@@ -1343,6 +1346,7 @@ private struct VoiceRecordSheetView: View {
                 Spacer(minLength: 0)
             }
             .padding(24)
+            .frame(maxWidth: .infinity)
             .background(palette.background.ignoresSafeArea())
             .navigationTitle(recorder.state == .recording ? "Recording…" : (recorder.state == .stopped ? "Recording stopped" : "Voice note"))
             .navigationBarTitleDisplayMode(.inline)

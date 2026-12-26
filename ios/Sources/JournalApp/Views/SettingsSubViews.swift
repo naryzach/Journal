@@ -129,34 +129,39 @@ private struct NotebookEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Name") {
-                    TextField("Journal name", text: $name)
-                        .accessibilityLabel("Journal name")
-                }
-                Section("Color") {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], spacing: 4) {
-                        ForEach(Array(JournalPalettes.journalColors.enumerated()), id: \.element) { index, c in
-                            let sel = color == c
-                            Button { color = c } label: {
-                                ZStack {
-                                    Circle().fill(Color(argb: c)).frame(width: 30, height: 30)
-                                    if sel {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 12, weight: .bold))
-                                            .foregroundStyle(.white)
-                                            .accessibilityHidden(true)
+                Group {
+                    Section("Name") {
+                        TextField("Journal name", text: $name)
+                            .accessibilityLabel("Journal name")
+                    }
+                    Section("Color") {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], spacing: 4) {
+                            ForEach(Array(JournalPalettes.journalColors.enumerated()), id: \.element) { index, c in
+                                let sel = color == c
+                                Button { color = c } label: {
+                                    ZStack {
+                                        Circle().fill(Color(argb: c)).frame(width: 30, height: 30)
+                                        if sel {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 12, weight: .bold))
+                                                .foregroundStyle(.white)
+                                                .accessibilityHidden(true)
+                                        }
                                     }
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                                 }
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Color \(index + 1)")
+                                .accessibilityAddTraits(sel ? .isSelected : [])
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Color \(index + 1)")
-                            .accessibilityAddTraits(sel ? .isSelected : [])
                         }
                     }
                 }
+                .listRowBackground(palette.surfaceContainer)
             }
+            .scrollContentBackground(.hidden)
+            .background(palette.background.ignoresSafeArea())
             .navigationTitle(notebook == nil ? "New journal" : "Edit journal")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -446,21 +451,26 @@ private struct TemplateEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Template") {
-                    TextField("Name", text: $name)
-                        .accessibilityLabel("Template name")
-                    TextField("Title of the entry, like {weekday}", text: $title)
-                        .accessibilityLabel("Title of the entry")
-                    TextField("Tags, separated by commas", text: $tagsText)
-                        .accessibilityLabel("Tags")
-                        .textInputAutocapitalization(.never)
+                Group {
+                    Section("Template") {
+                        TextField("Name", text: $name)
+                            .accessibilityLabel("Template name")
+                        TextField("Title of the entry, like {weekday}", text: $title)
+                            .accessibilityLabel("Title of the entry")
+                        TextField("Tags, separated by commas", text: $tagsText)
+                            .accessibilityLabel("Tags")
+                            .textInputAutocapitalization(.never)
+                    }
+                    Section("Text (Markdown)") {
+                        TextEditor(text: $bodyText)
+                            .accessibilityLabel("Text")
+                            .frame(minHeight: 160)
+                    }
                 }
-                Section("Text (Markdown)") {
-                    TextEditor(text: $bodyText)
-                        .accessibilityLabel("Text")
-                        .frame(minHeight: 160)
-                }
+                .listRowBackground(palette.surfaceContainer)
             }
+            .scrollContentBackground(.hidden)
+            .background(palette.background.ignoresSafeArea())
             .navigationTitle(template == nil ? "New template" : "Edit template")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -739,21 +749,26 @@ private struct PinSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                if kind.needsCurrent {
-                    Section("Your PIN now") { field("Current PIN", $current) }
-                }
-                if kind.target == .pin {
-                    Section("New PIN, 4 to 8 digits") {
-                        field("New PIN", $new)
-                        field("New PIN again", $again)
+                Group {
+                    if kind.needsCurrent {
+                        Section("Your PIN now") { field("Current PIN", $current) }
+                    }
+                    if kind.target == .pin {
+                        Section("New PIN, 4 to 8 digits") {
+                            field("New PIN", $new)
+                            field("New PIN again", $again)
+                        }
+                    }
+                    if lockManager.waitSeconds > 0 {
+                        Text("Too many wrong tries. Go on in \(lockManager.waitSeconds) s.").foregroundStyle(palette.error)
+                    } else if let problem {
+                        Text(problem).foregroundStyle(palette.error)
                     }
                 }
-                if lockManager.waitSeconds > 0 {
-                    Text("Too many wrong tries. Go on in \(lockManager.waitSeconds) s.").foregroundStyle(palette.error)
-                } else if let problem {
-                    Text(problem).foregroundStyle(palette.error)
-                }
+                .listRowBackground(palette.surfaceContainer)
             }
+            .scrollContentBackground(.hidden)
+            .background(palette.background.ignoresSafeArea())
             .navigationTitle(kind.target == .pin ? "Journal PIN" : "Change the lock")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

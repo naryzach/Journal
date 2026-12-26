@@ -423,29 +423,34 @@ private struct HabitDayEditorSheet: View {
         let steps: [Double] = habit.targetValue >= 100 ? [-25, -10, 10, 25] : (habit.targetValue >= 20 ? [-10, -5, 5, 10] : [-5, -1, 1, 5])
         NavigationStack {
             Form {
-                Section(JournalFmt.fullDate(epochDay: dayEpoch)) {
-                    if habit.type == .numeric {
-                        TextField(habit.unit.isEmpty ? "Amount" : "Amount (\(habit.unit))", text: $valueText)
-                            .accessibilityLabel("Amount")
-                            .keyboardType(.decimalPad)
-                        HStack {
-                            ForEach(steps, id: \.self) { delta in
-                                Button(delta > 0 ? "+\(Int(delta))" : "\(Int(delta))") {
-                                    let next = max(0, (currentValue ?? 0) + delta)
-                                    valueText = JournalFmt.number(next)
+                Group {
+                    Section(JournalFmt.fullDate(epochDay: dayEpoch)) {
+                        if habit.type == .numeric {
+                            TextField(habit.unit.isEmpty ? "Amount" : "Amount (\(habit.unit))", text: $valueText)
+                                .accessibilityLabel("Amount")
+                                .keyboardType(.decimalPad)
+                            HStack {
+                                ForEach(steps, id: \.self) { delta in
+                                    Button(delta > 0 ? "+\(Int(delta))" : "\(Int(delta))") {
+                                        let next = max(0, (currentValue ?? 0) + delta)
+                                        valueText = JournalFmt.number(next)
+                                    }
+                                    .buttonStyle(.bordered)
                                 }
-                                .buttonStyle(.bordered)
                             }
+                        } else {
+                            Toggle("Completed", isOn: $completedToggle)
                         }
-                    } else {
-                        Toggle("Completed", isOn: $completedToggle)
+                    }
+                    Section("Notes") {
+                        TextField("Optional note for this day…", text: $notes, axis: .vertical)
+                            .lineLimit(2...5)
                     }
                 }
-                Section("Notes") {
-                    TextField("Optional note for this day…", text: $notes, axis: .vertical)
-                        .lineLimit(2...5)
-                }
+                .listRowBackground(palette.surfaceContainer)
             }
+            .scrollContentBackground(.hidden)
+            .background(palette.background.ignoresSafeArea())
             .navigationTitle("\(habit.icon) \(habit.name)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

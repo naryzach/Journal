@@ -291,7 +291,7 @@ public struct HabitsView: View {
                         Text(habit.name)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(palette.onSurface)
-                            .lineLimit(1)
+                            .lineLimit(2)
                         if habit.journalLinked {
                             Image(systemName: "pencil")
                                 .font(.caption2)

@@ -36,7 +36,7 @@ public struct MoreView: View {
                     NavigationLink {
                         TemplatesSettingsView()
                     } label: {
-                        moreRow(icon: "doc.text.badge.plus", title: "Templates", summary: "Daily reflection, gratitude, weekly review and your own")
+                        moreRow(icon: "doc.badge.plus", title: "Templates", summary: "Daily reflection, gratitude, weekly review and your own")
                     }
                     NavigationLink {
                         RemindersSettingsView()
@@ -117,7 +117,7 @@ public struct MoreView: View {
                 Text(summary)
                     .font(.caption)
                     .foregroundStyle(palette.onSurfaceVariant)
-                    .lineLimit(2)
+                    .lineLimit(4)
             }
         }
         .padding(.vertical, 3)
