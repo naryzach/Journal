@@ -122,6 +122,8 @@ public struct MoodPickerRow: View {
                     .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(m.label)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
     }
@@ -148,6 +150,7 @@ public struct TagChip: View {
             if selected {
                 Image(systemName: "checkmark")
                     .font(.system(size: 11, weight: .semibold))
+                    .accessibilityHidden(true)
             }
             Text(display)
                 .font(.caption.weight(.medium))
@@ -155,6 +158,7 @@ public struct TagChip: View {
             if showRemove {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .semibold))
+                    .accessibilityLabel("Remove")
             }
         }
         .foregroundStyle(fg)
@@ -164,7 +168,9 @@ public struct TagChip: View {
         .clipShape(Capsule())
 
         if let onTap = onTap {
-            Button(action: onTap) { pill }.buttonStyle(.plain)
+            Button(action: onTap) { pill }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
         } else {
             pill
         }
@@ -185,9 +191,11 @@ public struct PersonChip: View {
             if selected {
                 Image(systemName: "checkmark")
                     .font(.system(size: 11, weight: .semibold))
+                    .accessibilityHidden(true)
             } else if !person.hasPrefix("+") {
                 Image(systemName: "person")
                     .font(.system(size: 11, weight: .medium))
+                    .accessibilityHidden(true)
             }
             Text(person)
                 .font(.caption.weight(.medium))
@@ -195,6 +203,7 @@ public struct PersonChip: View {
             if showRemove {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .semibold))
+                    .accessibilityLabel("Remove")
             }
         }
         .foregroundStyle(fg)
@@ -204,7 +213,9 @@ public struct PersonChip: View {
         .clipShape(Capsule())
 
         if let onTap = onTap {
-            Button(action: onTap) { pill }.buttonStyle(.plain)
+            Button(action: onTap) { pill }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
         } else {
             pill
         }
@@ -239,6 +250,9 @@ public struct DateBadge: View {
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(palette.onSurfaceVariant)
         }
+        // Large letters get smaller here before they break in two.
+        .lineLimit(1)
+        .minimumScaleFactor(0.4)
         .frame(width: 44)
     }
 }
@@ -373,6 +387,7 @@ public struct StatTile: View {
                 .font(.caption.weight(.medium))
                 .foregroundStyle(palette.onSurfaceVariant)
                 .lineLimit(1)
+                .minimumScaleFactor(0.6)
             Text(value)
                 .font(.title2.weight(.bold))
                 .monospacedDigit()
@@ -384,6 +399,7 @@ public struct StatTile: View {
                     .font(.caption2)
                     .foregroundStyle(palette.onSurfaceVariant)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.6)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -421,6 +437,7 @@ public struct EmptyStateView: View {
             Image(systemName: icon)
                 .font(.system(size: 44))
                 .foregroundStyle(palette.outline)
+                .accessibilityHidden(true)
             Text(title)
                 .font(.headline.weight(.semibold))
                 .foregroundStyle(palette.onSurface)
@@ -466,7 +483,7 @@ public struct FlowLayout: Layout {
         var totalW: CGFloat = 0
 
         for sub in subviews {
-            let sz = sub.sizeThatFits(.unspecified)
+            let sz = size(of: sub, within: maxW)
             if x > 0 && x + sz.width > maxW {
                 x = 0
                 y += rowH + verticalSpacing
@@ -479,13 +496,19 @@ public struct FlowLayout: Layout {
         return CGSize(width: proposal.width ?? totalW, height: y + rowH)
     }
 
+    /// A long tag or place is cut off at the end of the row instead of running out of it.
+    private func size(of view: LayoutSubview, within width: CGFloat) -> CGSize {
+        let ideal = view.sizeThatFits(.unspecified)
+        return ideal.width <= width ? ideal : view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+    }
+
     public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX
         var y = bounds.minY
         var rowH: CGFloat = 0
 
         for sub in subviews {
-            let sz = sub.sizeThatFits(.unspecified)
+            let sz = size(of: sub, within: bounds.width)
             if x > bounds.minX && x + sz.width > bounds.maxX {
                 x = bounds.minX
                 y += rowH + verticalSpacing

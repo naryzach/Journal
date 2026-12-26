@@ -83,8 +83,12 @@ public struct MarkdownView: View {
                     Image(systemName: b.checked ? "checkmark.square.fill" : "square")
                         .font(.system(size: 20 * writing.scale))
                         .foregroundStyle(b.checked ? palette.primary : palette.onSurfaceVariant)
+                        // Easier to hit, without moving the lines apart.
+                        .contentShape(Rectangle().inset(by: -10))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(b.text)
+                .accessibilityValue(b.checked ? "Done" : "Not done")
                 .disabled(onToggleTask == nil)
                 .padding(.top, 2)
 

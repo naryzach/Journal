@@ -6,37 +6,61 @@ import CoreLocation
 import JournalKit
 #endif
 
-// MARK: - Photo Thumbnail & Pinch-Zoom Gallery Viewer
+// MARK: - Photos
 
+/// A photo that fills its frame, read from its file when it is needed.
 public struct PhotoThumbnailView: View {
     @Environment(\.journalPalette) private var palette
     let url: URL
-    var size: CGSize? = nil
+    var size: CGSize?
     var cornerRadius: CGFloat = 12
+    var label = "Photo"
+
+    @State private var image: UIImage? = nil
+    @State private var isMissing = false
+
+    /// Three pixels for each point, on the longer side of a photo that is cropped.
+    private var maxPixels: Int { size.map { Int(max($0.width, $0.height) * 4.5) } ?? 1500 }
 
     public var body: some View {
-        Group {
-            if let img = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    palette.surfaceContainerHigh
-                    Image(systemName: "photo")
-                        .foregroundStyle(palette.outline)
+        Color.clear
+            .overlay {
+                if let image = image ?? PhotoLoader.cached(url, maxPixels: maxPixels) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    ZStack {
+                        palette.surfaceContainerHigh
+                        if isMissing {
+                            Image(systemName: "photo")
+                                .foregroundStyle(palette.outline)
+                        }
+                    }
                 }
             }
-        }
-        .frame(width: size?.width, height: size?.height)
-        .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .frame(width: size?.width, height: size?.height)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .accessibilityElement()
+            .accessibilityLabel(isMissing ? "\(label), missing" : label)
+            .accessibilityAddTraits(.isImage)
+            .task(id: url) {
+                image = await PhotoLoader.load(url, maxPixels: maxPixels)
+                isMissing = image == nil
+            }
     }
+}
+
+/// The photo that was tapped.
+struct OpenPhoto: Identifiable {
+    let index: Int
+    var id: Int { index }
 }
 
 public struct PhotoViewerSheet: View {
     let urls: [URL]
-    @State var currentIndex: Int
+    @State private var currentIndex: Int
     @Environment(\.dismiss) private var dismiss
 
     public init(urls: [URL], initialIndex: Int = 0) {
@@ -45,16 +69,11 @@ public struct PhotoViewerSheet: View {
     }
 
     public var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
 
-            TabView(selection: $currentIndex) {
-                ForEach(Array(urls.enumerated()), id: \.offset) { idx, url in
-                    ZoomablePhoto(url: url)
-                        .tag(idx)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: urls.count > 1 ? .automatic : .never))
+            PhotoPages(urls: urls, index: $currentIndex)
+                .ignoresSafeArea()
 
             HStack {
                 if urls.count > 1 {
@@ -73,64 +92,162 @@ public struct PhotoViewerSheet: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 44, height: 44)
                         .background(.black.opacity(0.55))
                         .clipShape(Circle())
                 }
+                .accessibilityLabel("Close")
             }
             .padding()
         }
     }
 }
 
-private struct ZoomablePhoto: View {
-    let url: URL
-    @State private var scale: CGFloat = 1.0
-    @State private var lastScale: CGFloat = 1.0
+/// The photos next to each other. SwiftUI's own pages stopped halfway between two photos on phones with a notch.
+private struct PhotoPages: UIViewControllerRepresentable {
+    let urls: [URL]
+    @Binding var index: Int
 
-    var body: some View {
-        Group {
-            if let img = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFit()
-                    .scaleEffect(scale)
-                    .gesture(
-                        MagnificationGesture()
-                            .onChanged { val in
-                                scale = max(1.0, min(5.0, lastScale * val))
-                            }
-                            .onEnded { _ in
-                                lastScale = scale
-                            }
-                    )
-                    .onTapGesture(count: 2) {
-                        withAnimation(.spring(response: 0.25)) {
-                            scale = scale > 1.2 ? 1.0 : 2.5
-                            lastScale = scale
-                        }
-                    }
-            } else {
-                Image(systemName: "photo")
-                    .font(.largeTitle)
-                    .foregroundStyle(.gray)
-            }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> UIPageViewController {
+        let pages = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal, options: [.interPageSpacing: 16])
+        pages.view.backgroundColor = .black
+        pages.dataSource = context.coordinator
+        pages.delegate = context.coordinator
+        if urls.indices.contains(index) {
+            pages.setViewControllers([context.coordinator.page(index)], direction: .forward, animated: false)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        return pages
+    }
+
+    func updateUIViewController(_ pages: UIPageViewController, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+        var parent: PhotoPages
+
+        init(_ parent: PhotoPages) { self.parent = parent }
+
+        func page(_ index: Int) -> UIViewController {
+            let photo = ZoomablePhoto(url: parent.urls[index], label: "Photo \(index + 1) of \(parent.urls.count)").ignoresSafeArea()
+            let page = UIHostingController(rootView: photo)
+            page.view.backgroundColor = .clear
+            page.view.tag = index
+            return page
+        }
+
+        private func neighbor(_ page: UIViewController, _ step: Int) -> UIViewController? {
+            let index = page.view.tag + step
+            return parent.urls.indices.contains(index) ? self.page(index) : nil
+        }
+
+        func pageViewController(_ pages: UIPageViewController, viewControllerBefore page: UIViewController) -> UIViewController? {
+            neighbor(page, -1)
+        }
+
+        func pageViewController(_ pages: UIPageViewController, viewControllerAfter page: UIViewController) -> UIViewController? {
+            neighbor(page, 1)
+        }
+
+        func pageViewController(_ pages: UIPageViewController, didFinishAnimating finished: Bool, previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
+            guard completed, let shown = pages.viewControllers?.first else { return }
+            parent.index = shown.view.tag
+        }
     }
 }
 
-// MARK: - Camera Picker
+private struct ZoomablePhoto: View {
+    let url: URL
+    let label: String
+    @State private var image: UIImage? = nil
+    @State private var isMissing = false
+
+    var body: some View {
+        Group {
+            if let image {
+                ZoomScroll(image: image)
+            } else if isMissing {
+                Label("This photo is missing", systemImage: "photo")
+                    .foregroundStyle(.gray)
+            } else {
+                ProgressView().tint(.white)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(isMissing ? "This photo is missing" : label)
+        .accessibilityAddTraits(.isImage)
+        .task {
+            image = await PhotoLoader.load(url, maxPixels: 2400)
+            isMissing = image == nil
+        }
+    }
+}
+
+/// Pinching, double tapping and moving around, as in the photo app.
+private struct ZoomScroll: UIViewRepresentable {
+    let image: UIImage
+
+    func makeUIView(context: Context) -> ZoomView { ZoomView(image: image) }
+    func updateUIView(_ view: ZoomView, context: Context) {}
+
+    final class ZoomView: UIScrollView, UIScrollViewDelegate {
+        private let picture: UIImageView
+        private var laidOutFor = CGSize.zero
+
+        init(image: UIImage) {
+            picture = UIImageView(image: image)
+            super.init(frame: .zero)
+            picture.contentMode = .scaleAspectFit
+            addSubview(picture)
+            delegate = self
+            maximumZoomScale = 5
+            showsHorizontalScrollIndicator = false
+            showsVerticalScrollIndicator = false
+            contentInsetAdjustmentBehavior = .never
+            let twice = UITapGestureRecognizer(target: self, action: #selector(tappedTwice(_:)))
+            twice.numberOfTapsRequired = 2
+            addGestureRecognizer(twice)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard laidOutFor != bounds.size else { return }
+            // Also after the phone was turned.
+            laidOutFor = bounds.size
+            zoomScale = 1
+            picture.frame = CGRect(origin: .zero, size: bounds.size)
+            contentSize = bounds.size
+        }
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
+
+        @objc private func tappedTwice(_ tap: UITapGestureRecognizer) {
+            guard zoomScale <= 1.1 else { return setZoomScale(1, animated: true) }
+            let spot = tap.location(in: picture)
+            let size = CGSize(width: bounds.width / 2.5, height: bounds.height / 2.5)
+            zoom(to: CGRect(x: spot.x - size.width / 2, y: spot.y - size.height / 2, width: size.width, height: size.height), animated: true)
+        }
+    }
+}
+
+// MARK: - Camera
 
 public struct CameraImagePicker: UIViewControllerRepresentable {
     let onPicked: (Data) -> Void
     @Environment(\.dismiss) private var dismiss
 
+    public static var isAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
+
     public func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     public func makeUIViewController(context: Context) -> UIImagePickerController {
         let picker = UIImagePickerController()
-        picker.sourceType = UIImagePickerController.isSourceTypeAvailable(.camera) ? .camera : .photoLibrary
+        picker.sourceType = .camera
         picker.delegate = context.coordinator
         return picker
     }
@@ -142,10 +259,7 @@ public struct CameraImagePicker: UIViewControllerRepresentable {
         init(_ parent: CameraImagePicker) { self.parent = parent }
 
         public func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            if let img = info[.originalImage] as? UIImage,
-               let compressed = ImageCompressor.compress(img) {
-                parent.onPicked(compressed)
-            }
+            if let photo = (info[.originalImage] as? UIImage)?.jpegData(compressionQuality: 0.95) { parent.onPicked(photo) }
             parent.dismiss()
         }
 
@@ -155,104 +269,104 @@ public struct CameraImagePicker: UIViewControllerRepresentable {
     }
 }
 
-public enum ImageCompressor {
-    /// Downscales and compresses photo to JPEG (~0.3–0.5 MB) keeping upright orientation.
-    public static func compress(_ image: UIImage, maxDimension: CGFloat = 1600, quality: CGFloat = 0.8) -> Data? {
-        let size = image.size
-        let longest = max(size.width, size.height)
-        let target: CGSize
-        if longest > maxDimension && longest > 0 {
-            let ratio = maxDimension / longest
-            target = CGSize(width: size.width * ratio, height: size.height * ratio)
-        } else {
-            target = size
-        }
-        let renderer = UIGraphicsImageRenderer(size: target)
-        let rendered = renderer.image { _ in
-            image.draw(in: CGRect(origin: .zero, size: target))
-        }
-        return rendered.jpegData(compressionQuality: quality)
-    }
-}
-
-// MARK: - Voice Note Recorder & Player Row
+// MARK: - Voice notes
 
 @MainActor
 public final class VoiceRecorderController: NSObject, ObservableObject {
-    @Published public var isRecording = false
-    @Published public var elapsedMs: Int64 = 0
-    @Published public var errorMessage: String?
+    public enum State { case idle, recording, stopped }
+
+    @Published public private(set) var state = State.idle
+    @Published public private(set) var elapsedMs: Int64 = 0
+    @Published public private(set) var errorMessage: String?
 
     private var recorder: AVAudioRecorder?
-    private var timer: Timer?
-    private var startDate: Date?
-    private var tempURL: URL?
+    private var ticker: Task<Void, Never>?
+    private var interruption: NSObjectProtocol?
 
-    public func startRecording() {
-        let session = AVAudioSession.sharedInstance()
-        session.requestRecordPermission { [weak self] granted in
+    public func start() {
+        cancel()
+        errorMessage = nil
+        // iOS asks the user the first time.
+        AVAudioSession.sharedInstance().requestRecordPermission { granted in
             Task { @MainActor in
-                guard let self = self else { return }
-                guard granted else {
-                    self.errorMessage = "Allow microphone access in Settings to record voice notes."
-                    return
-                }
-                do {
-                    try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
-                    try session.setActive(true)
-                    let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4a")
-                    let settings: [String: Any] = [
-                        AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-                        AVSampleRateKey: 44100,
-                        AVNumberOfChannelsKey: 1,
-                        AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
-                    ]
-                    let rec = try AVAudioRecorder(url: url, settings: settings)
-                    rec.record()
-                    self.recorder = rec
-                    self.tempURL = url
-                    self.startDate = Date()
-                    self.elapsedMs = 0
-                    self.isRecording = true
-                    self.timer?.invalidate()
-                    self.timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
-                        Task { @MainActor in
-                            guard let self = self, let start = self.startDate else { return }
-                            self.elapsedMs = Int64(Date().timeIntervalSince(start) * 1000)
-                        }
-                    }
-                } catch {
-                    self.errorMessage = "Could not start recording: \(error.localizedDescription)"
-                }
+                if granted { self.begin() } else { self.errorMessage = "Journal may not use the microphone. You can change that in the Settings of your iPhone." }
             }
         }
     }
 
-    public func stopAndReturn() -> (data: Data, durationMs: Int64)? {
-        timer?.invalidate()
-        timer = nil
-        recorder?.stop()
-        recorder = nil
-        isRecording = false
-        let duration = elapsedMs
-        elapsedMs = 0
-        defer {
-            if let u = tempURL { try? FileManager.default.removeItem(at: u) }
-            tempURL = nil
+    private func begin() {
+        guard state == .idle else { return }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+            try session.setActive(true)
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4a")
+            let recorder = try AVAudioRecorder(url: file, settings: [
+                AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+                AVSampleRateKey: 44_100,
+                AVNumberOfChannelsKey: 1,
+                AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
+            ])
+            guard recorder.record() else {
+                recorder.deleteRecording()
+                errorMessage = "The recording could not be started. Is another app using the microphone?"
+                return
+            }
+            self.recorder = recorder
+            elapsedMs = 0
+            state = .recording
+        } catch {
+            errorMessage = "The recording could not be started. \(error.localizedDescription)"
+            return
         }
-        guard let url = tempURL, let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
-        return (data, duration)
+        // A call, for example. What was said until then is kept.
+        interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.stop() }
+        }
+        ticker = Task { [weak self] in
+            while !Task.isCancelled, let self, self.state == .recording {
+                if let recorder = self.recorder, recorder.isRecording { self.elapsedMs = Int64(recorder.currentTime * 1000) }
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+        }
+    }
+
+    public func stop() {
+        guard state == .recording, let recorder else { return }
+        if recorder.isRecording { elapsedMs = max(elapsedMs, Int64(recorder.currentTime * 1000)) }
+        recorder.stop()
+        state = .stopped
+        end()
+    }
+
+    /// The finished recording. The caller takes the file.
+    public func take() -> (file: URL, durationMs: Int64)? {
+        stop()
+        guard state == .stopped, let recorder else { return nil }
+        let size = (try? FileManager.default.attributesOfItem(atPath: recorder.url.path))?[.size] as? NSNumber
+        let result = (file: recorder.url, durationMs: elapsedMs)
+        self.recorder = nil
+        state = .idle
+        elapsedMs = 0
+        guard (size?.intValue ?? 0) > 0 else { return nil }
+        return result
     }
 
     public func cancel() {
-        timer?.invalidate()
-        timer = nil
-        recorder?.stop()
+        stop()
+        recorder?.deleteRecording()
         recorder = nil
-        isRecording = false
+        state = .idle
         elapsedMs = 0
-        if let u = tempURL { try? FileManager.default.removeItem(at: u) }
-        tempURL = nil
+    }
+
+    private func end() {
+        ticker?.cancel()
+        ticker = nil
+        if let interruption { NotificationCenter.default.removeObserver(interruption) }
+        interruption = nil
+        // Music of another app may go on.
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }
 
@@ -273,17 +387,20 @@ public struct AudioRowView: View {
                     Circle()
                         .fill(palette.primary)
                         .frame(width: 36, height: 36)
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    Image(systemName: player.isPlaying ? "stop.fill" : "play.fill")
                         .font(.system(size: 14))
                         .foregroundStyle(palette.onPrimary)
                 }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(player.isPlaying ? "Stop the voice note" : "Play the voice note")
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Voice note")
+                Text(player.problem ?? "Voice note")
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(palette.onSurface)
+                    .foregroundStyle(player.problem == nil ? palette.onSurface : palette.error)
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(palette.surfaceContainerHighest)
@@ -293,6 +410,7 @@ public struct AudioRowView: View {
                     }
                 }
                 .frame(height: 4)
+                .accessibilityHidden(true)
             }
 
             Text(JournalFmt.duration(ms: player.isPlaying ? player.currentMs : durationMs))
@@ -303,12 +421,15 @@ public struct AudioRowView: View {
                 Button(action: onRemove) {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(palette.onSurfaceVariant)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Remove the voice note")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
         .background(palette.surfaceContainerHigh)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onDisappear { player.stop() }
@@ -320,54 +441,59 @@ private final class AudioPlaybackController: NSObject, ObservableObject, AVAudio
     @Published var isPlaying = false
     @Published var progress: CGFloat = 0
     @Published var currentMs: Int64 = 0
+    @Published var problem: String?
 
     private var player: AVAudioPlayer?
-    private var timer: Timer?
+    private var ticker: Task<Void, Never>?
+    /// Only one voice note is heard at a time.
+    private static weak var current: AudioPlaybackController?
 
     func toggle(url: URL) {
-        if isPlaying {
-            stop()
-            return
-        }
+        if isPlaying { return stop() }
+        Self.current?.stop()
+        problem = nil
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
             try AVAudioSession.sharedInstance().setActive(true)
-            let p = try AVAudioPlayer(contentsOf: url)
-            p.delegate = self
-            p.play()
-            player = p
-            isPlaying = true
-            timer?.invalidate()
-            timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self = self, let pl = self.player else { return }
-                    self.currentMs = Int64(pl.currentTime * 1000)
-                    self.progress = pl.duration > 0 ? CGFloat(pl.currentTime / pl.duration) : 0
-                }
-            }
+            let player = try AVAudioPlayer(contentsOf: url)
+            player.delegate = self
+            guard player.play() else { throw CocoaError(.fileReadUnknown) }
+            self.player = player
         } catch {
-            stop()
+            problem = "This voice note can't be played"
+            return
+        }
+        Self.current = self
+        isPlaying = true
+        ticker = Task { [weak self] in
+            while !Task.isCancelled, let self, let player = self.player {
+                // A call or another app may have ended it.
+                guard player.isPlaying else { return self.stop() }
+                self.currentMs = Int64(player.currentTime * 1000)
+                self.progress = player.duration > 0 ? min(1, CGFloat(player.currentTime / player.duration)) : 0
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
         }
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
+        guard player != nil else { return }
+        ticker?.cancel()
+        ticker = nil
         player?.stop()
         player = nil
         isPlaying = false
         progress = 0
         currentMs = 0
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in
-            self.stop()
-        }
+        Task { @MainActor in self.stop() }
     }
 }
 
-// MARK: - Location + Optional Open-Meteo Weather Helper
+// MARK: - Place and weather
 
 public struct LocationWeatherResult: Sendable {
     public let placeName: String
@@ -379,7 +505,11 @@ public struct LocationWeatherResult: Sendable {
 @MainActor
 public final class LocationWeatherFetcher: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
-    private var continuation: CheckedContinuation<CLLocation, Error>?
+    private var waiting: CheckedContinuation<CLLocation, Error>?
+
+    private struct Problem: LocalizedError {
+        let errorDescription: String?
+    }
 
     public override init() {
         super.init()
@@ -388,93 +518,61 @@ public final class LocationWeatherFetcher: NSObject, CLLocationManagerDelegate {
     }
 
     public func fetch(includeWeather: Bool) async throws -> LocationWeatherResult {
-        let loc = try await requestLocation()
-        var place = String(format: "%.3f, %.3f", loc.coordinate.latitude, loc.coordinate.longitude)
-        if let placemark = try? await CLGeocoder().reverseGeocodeLocation(loc).first {
-            let parts = [placemark.locality, placemark.administrativeArea].compactMap { $0 }.filter { !$0.isEmpty }
-            if !parts.isEmpty { place = parts.joined(separator: ", ") }
-            else if let name = placemark.name, !name.isEmpty { place = name }
+        let location = try await self.location()
+        let (latitude, longitude) = (location.coordinate.latitude, location.coordinate.longitude)
+        var place = String(format: "%.4f, %.4f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude)
+        if let found = try? await CLGeocoder().reverseGeocodeLocation(location).first {
+            let parts = [found.locality ?? found.subAdministrativeArea, found.administrativeArea ?? found.country]
+                .compactMap { $0 }.filter { !$0.isEmpty }
+            // "Berlin, Berlin" says nothing more than "Berlin".
+            if let first = parts.first { place = Set(parts).count == 1 ? first : parts.joined(separator: ", ") }
+            else if let name = found.name, !name.isEmpty { place = name }
         }
-        var weatherStr = ""
-        if includeWeather {
-            weatherStr = (try? await fetchOpenMeteo(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude)) ?? ""
-        }
-        return LocationWeatherResult(placeName: place, latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude, weather: weatherStr)
-    }
-
-    private func requestLocation() async throws -> CLLocation {
-        let status = manager.authorizationStatus
-        if status == .denied || status == .restricted {
-            throw NSError(domain: "Location", code: 1, userInfo: [NSLocalizedDescriptionKey: "Location access is turned off in Settings."])
-        }
-        return try await withCheckedThrowingContinuation { cont in
-            self.continuation = cont
-            if status == .notDetermined {
-                self.manager.requestWhenInUseAuthorization()
-            } else {
-                self.manager.requestLocation()
+        var weather = ""
+        if includeWeather, let address = Weather.address(latitude: latitude, longitude: longitude) {
+            let request = URLRequest(url: address, timeoutInterval: 10)
+            if let (answer, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 {
+                weather = Weather.parse(answer, fahrenheit: Weather.usesFahrenheit(country: Locale.current.region?.identifier ?? "")) ?? ""
             }
         }
+        return LocationWeatherResult(placeName: place, latitude: latitude, longitude: longitude, weather: weather)
+    }
+
+    private func location() async throws -> CLLocation {
+        guard waiting == nil else { throw Problem(errorDescription: "Your location is already being looked for.") }
+        let status = manager.authorizationStatus
+        guard status != .denied, status != .restricted else { throw Self.notAllowed }
+        if let known = manager.location, -known.timestamp.timeIntervalSinceNow < 300, known.horizontalAccuracy < 1000 { return known }
+        return try await withCheckedThrowingContinuation { answer in
+            waiting = answer
+            if status == .notDetermined { manager.requestWhenInUseAuthorization() } else { manager.requestLocation() }
+        }
+    }
+
+    private static let notAllowed = Problem(errorDescription: "Journal may not use your location. You can change that in the Settings of your iPhone.")
+
+    private func answer(_ result: Result<CLLocation, Error>) {
+        waiting?.resume(with: result)
+        waiting = nil
     }
 
     nonisolated public func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         Task { @MainActor in
-            let s = manager.authorizationStatus
-            if s == .authorizedWhenInUse || s == .authorizedAlways {
-                if self.continuation != nil {
-                    manager.requestLocation()
-                }
-            } else if s == .denied || s == .restricted {
-                self.continuation?.resume(throwing: NSError(domain: "Location", code: 1, userInfo: [NSLocalizedDescriptionKey: "Allow location to add where you are."]))
-                self.continuation = nil
+            guard self.waiting != nil else { return }
+            switch self.manager.authorizationStatus {
+            case .notDetermined: break
+            case .denied, .restricted: self.answer(.failure(Self.notAllowed))
+            default: self.manager.requestLocation()
             }
         }
     }
 
     nonisolated public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        Task { @MainActor in
-            if let first = locations.first {
-                self.continuation?.resume(returning: first)
-                self.continuation = nil
-            }
-        }
+        guard let last = locations.last else { return }
+        Task { @MainActor in self.answer(.success(last)) }
     }
 
     nonisolated public func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        Task { @MainActor in
-            self.continuation?.resume(throwing: error)
-            self.continuation = nil
-        }
-    }
-
-    private func fetchOpenMeteo(lat: Double, lon: Double) async throws -> String {
-        let urlStr = "https://api.open-meteo.com/v1/forecast?latitude=\(lat)&longitude=\(lon)&current=temperature_2m,weather_code&temperature_unit=fahrenheit"
-        guard let url = URL(string: urlStr) else { return "" }
-        let (data, _) = try await URLSession.shared.data(from: url)
-        struct Resp: Decodable {
-            struct Current: Decodable {
-                let temperature_2m: Double
-                let weather_code: Int
-            }
-            let current: Current
-        }
-        let decoded = try JSONDecoder().decode(Resp.self, from: data)
-        let cond = Self.wmoDescription(decoded.current.weather_code)
-        return "\(Int(decoded.current.temperature_2m.rounded()))°F · \(cond)"
-    }
-
-    private static func wmoDescription(_ code: Int) -> String {
-        switch code {
-        case 0: return "Clear"
-        case 1, 2: return "Partly cloudy"
-        case 3: return "Cloudy"
-        case 45, 48: return "Foggy"
-        case 51...57: return "Drizzle"
-        case 61...67: return "Rain"
-        case 71...77: return "Snow"
-        case 80...82: return "Showers"
-        case 95...99: return "Thunderstorm"
-        default: return "Fair"
-        }
+        Task { @MainActor in self.answer(.failure(Problem(errorDescription: "Your location could not be found. Try again outside or near a window."))) }
     }
 }

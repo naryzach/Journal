@@ -1,6 +1,6 @@
 import Foundation
 import SwiftUI
-import Combine
+import UIKit
 #if canImport(JournalKit)
 import JournalKit
 #endif
@@ -43,64 +43,131 @@ public final class AppState: ObservableObject {
     public let backupService: BackupService
 
     @Published public var selectedTab: AppTab = .journal
-    @Published public var selectedNotebookId: String? = nil
-    @Published public var searchQuery: String = ""
-    @Published public var filter: EntryFilter = EntryFilter()
+    @Published public var selectedNotebookId: String? = nil { didSet { found = nil } }
+    @Published public var searchQuery: String = "" { didSet { found = nil } }
+    @Published public var filter: EntryFilter = EntryFilter() { didSet { found = nil } }
     @Published public var editorRequest: EditorLaunchRequest? = nil
     @Published public var settings: AppSettings
     @Published public var backupSettings: BackupSettings
     @Published public var habitBannerMessage: String? = nil
     @Published public var undoTrashIds: [String]? = nil
     @Published public var dailyPrompt: String
+    /// Changes at midnight, also while the app is open.
+    @Published public private(set) var today: Int64 = EpochDay.today()
+    /// Something is wrong with the file the journal is kept in.
+    @Published public var dataProblem: DataFile.Problem?
+
+    private let reminders = ReminderManager()
+    private var watching: [NSObjectProtocol] = []
 
     private var habitBannerTask: Task<Void, Never>?
     private var undoToastTask: Task<Void, Never>?
 
-    public init(repository: JournalRepository = JournalRepository(baseDirectory: JournalRepository.defaultLocation())) {
+    public init(repository: JournalRepository = JournalRepository(baseDirectory: JournalRepository.defaultLocation(), saveDelay: 0.4)) {
         self.repository = repository
-        self.lockManager = AppLockManager()
-        self.backupService = BackupService(repository: repository)
-        self.selectedNotebookId = repository.activeNotebookId
-        self.settings = repository.appSettings
-        self.backupSettings = repository.backupSettings
-        self.dailyPrompt = Prompts.forDay(EpochDay.today())
-        self.lockManager.configureOnLaunch(settings: repository.appSettings)
+        lockManager = AppLockManager(settings: { [weak repository] in repository?.appSettings ?? AppSettings() })
+        backupService = BackupService(repository: repository)
+        settings = repository.appSettings
+        backupSettings = repository.backupSettings
+        dailyPrompt = Prompts.forDay(EpochDay.today())
+        selectedNotebookId = repository.activeNotebookId
+        backupService.onFinished = { [weak self] in self?.refresh() }
+        lockManager.cover = { [weak self] in
+            guard let self else { return AnyView(EmptyView()) }
+            return AnyView(LockCover().environmentObject(self).environmentObject(self.lockManager))
+        }
+        repository.dataFile.onProblem { [weak self] problem in
+            DispatchQueue.main.async { self?.dataProblem = problem }
+        }
+        for name in [Notification.Name.NSCalendarDayChanged, UIApplication.significantTimeChangeNotification, NSLocale.currentLocaleDidChangeNotification] {
+            watching.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.checkDay() }
+            })
+        }
+        BackupService.clearShared()
+    }
+
+    // MARK: - Coming and going
+
+    public func phaseChanged(_ phase: ScenePhase) {
+        lockManager.phaseChanged(phase)
+        switch phase {
+        case .active:
+            checkDay()
+            planReminders()
+            backupService.backUpIfDue()
+        case .background:
+            // iOS may end the app at any time once it is off the screen, so everything has to be on disk by then.
+            repository.flush()
+            backupService.backUpIfDue()
+        default:
+            break
+        }
+    }
+
+    private func checkDay() {
+        // The user may have switched between 12 and 24 hours, too.
+        JournalFmt.localeChanged()
+        let now = EpochDay.today()
+        if now != today {
+            today = now
+            dailyPrompt = Prompts.forDay(now)
+            repository.purgeExpiredTrash()
+            planReminders()
+        }
+        refresh()
+    }
+
+    /// - Parameter asking: the user has just set a reminder, so they expect to be asked for permission.
+    private func planReminders(asking: Bool = false) {
+        let wroteToday = !(entriesByDay[today] ?? []).isEmpty
+        let plan = ReminderPlan.make(settings: settings, habits: activeHabits, wroteToday: wroteToday, today: today)
+        reminders.apply(plan, asking: asking && !plan.isEmpty)
     }
 
     // MARK: - Derived Collections
 
-    public var notebooks: [JournalNotebook] { repository.notebooks.sorted { $0.sortOrder < $1.sortOrder } }
+    /// Worked out once per change, however often the screens ask.
+    private var known: [String: Any] = [:]
+    private var found: [JournalEntry]?
+
+    func once<T>(_ name: String, _ make: () -> T) -> T {
+        if let value = known[name] as? T { return value }
+        let value = make()
+        known[name] = value
+        return value
+    }
+
+    public var notebooks: [JournalNotebook] { once("notebooks") { repository.notebooks.sorted { $0.sortOrder < $1.sortOrder } } }
     public var activeEntries: [JournalEntry] {
-        repository.entries.filter { $0.deletedAt == nil }.sorted { $0.createdAt > $1.createdAt }
+        once("active") { repository.entries.filter { $0.deletedAt == nil }.sorted { $0.createdAt > $1.createdAt } }
     }
     public var trashedEntries: [JournalEntry] {
-        repository.entries.filter { $0.deletedAt != nil }.sorted { ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
+        once("trashed") { repository.entries.filter { $0.deletedAt != nil }.sorted { ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) } }
     }
-    public var habits: [Habit] { repository.habits.sorted { $0.sortOrder < $1.sortOrder } }
+    /// The newest first on each day.
+    public var entriesByDay: [Int64: [JournalEntry]] { once("byDay") { Dictionary(grouping: activeEntries, by: \.dayEpoch) } }
+    public var habits: [Habit] { once("habits") { repository.habits.sorted { $0.sortOrder < $1.sortOrder } } }
     public var activeHabits: [Habit] { habits.filter { !$0.archived } }
     public var archivedHabits: [Habit] { habits.filter(\.archived) }
-    public var habitRecords: [HabitRecord] { repository.habitRecords }
+    public var habitRecords: [HabitRecord] { once("records") { repository.habitRecords } }
     public var customTemplates: [JournalTemplate] { repository.templates.sorted { $0.sortOrder < $1.sortOrder } }
     public var allTemplates: [JournalTemplate] { repository.allTemplates }
 
     public var filteredEntries: [JournalEntry] {
-        activeEntries.filter { entry in
+        if let found { return found }
+        let entries = activeEntries.filter { entry in
             if let nbId = selectedNotebookId, entry.journalId != nbId { return false }
             return filter.matches(entry, query: searchQuery)
         }
+        found = entries
+        return entries
     }
 
-    public var tagCounts: [(tag: String, count: Int)] {
-        JournalAnalytics.computeStats(entries: activeEntries).topTags
-    }
-
-    public var peopleCounts: [(person: String, count: Int)] {
-        JournalAnalytics.computeStats(entries: activeEntries).topPeople
-    }
-
-    public var onThisDay: [JournalEntry] {
-        repository.onThisDayEntries()
-    }
+    private var stats: JournalStats { once("stats") { JournalAnalytics.computeStats(entries: activeEntries) } }
+    public var tagCounts: [(tag: String, count: Int)] { stats.topTags }
+    public var peopleCounts: [(person: String, count: Int)] { stats.topPeople }
+    public var onThisDay: [JournalEntry] { once("onThisDay") { repository.onThisDayEntries(todayEpoch: today) } }
 
     public var defaultJournalId: String {
         if !settings.defaultJournalId.isEmpty, notebooks.contains(where: { $0.id == settings.defaultJournalId }) {
@@ -117,9 +184,14 @@ public final class AppState: ObservableObject {
         repository.mediaURL(for: fileName)
     }
 
+    /// To be called after every change of the data.
     public func refresh() {
-        settings = repository.appSettings
-        backupSettings = repository.backupSettings
+        known = [:]
+        found = nil
+        if settings != repository.appSettings { settings = repository.appSettings }
+        if backupSettings != repository.backupSettings { backupSettings = repository.backupSettings }
+        // A journal that is gone, after an import for example, must not hide all entries.
+        if let id = selectedNotebookId, !repository.notebooks.contains(where: { $0.id == id }) { selectedNotebookId = nil }
         objectWillChange.send()
     }
 
@@ -158,6 +230,7 @@ public final class AppState: ObservableObject {
             showHabitCompletedBanner(first)
         }
         refresh()
+        planReminders()
         return newlyCompleted
     }
 
@@ -278,7 +351,9 @@ public final class AppState: ObservableObject {
     // MARK: - Habits
 
     public func habitProgress(forDay dayEpoch: Int64, includeArchived: Bool = false) -> [HabitProgress] {
-        repository.habitProgress(forDay: dayEpoch, includeArchived: includeArchived)
+        once("progress \(dayEpoch) \(includeArchived)") {
+            repository.habitProgress(forDay: dayEpoch, todayEpoch: today, includeArchived: includeArchived)
+        }
     }
 
     public func toggleHabit(habitId: String, dayEpoch: Int64) {
@@ -298,34 +373,33 @@ public final class AppState: ObservableObject {
 
     public func saveHabit(_ habit: Habit) {
         repository.saveHabit(habit)
-        ReminderManager.syncHabitReminders(habits: repository.habits)
         refresh()
+        planReminders(asking: habit.reminderTime != nil)
     }
 
     public func archiveHabit(id: String, archived: Bool) {
         repository.archiveHabit(id: id, archived: archived)
-        ReminderManager.syncHabitReminders(habits: repository.habits)
         refresh()
+        planReminders()
     }
 
     public func deleteHabit(id: String) {
         repository.deleteHabit(id: id)
-        ReminderManager.syncHabitReminders(habits: repository.habits)
         refresh()
+        planReminders()
     }
 
     // MARK: - Settings
 
     public func updateSettings(_ transform: (inout AppSettings) -> Void) {
+        let wasOn = settings.reminderEnabled
         repository.updateSettings(transform)
-        settings = repository.appSettings
-        ReminderManager.syncWritingReminder(settings: settings)
-        objectWillChange.send()
+        refresh()
+        planReminders(asking: settings.reminderEnabled && !wasOn)
     }
 
     public func updateBackupSettings(_ transform: (inout BackupSettings) -> Void) {
         repository.updateBackupSettings(transform)
-        backupSettings = repository.backupSettings
-        objectWillChange.send()
+        refresh()
     }
 }

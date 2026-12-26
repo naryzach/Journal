@@ -4,80 +4,62 @@ import UniformTypeIdentifiers
 import JournalKit
 #endif
 
-/// Import & Export Screen matching Android `DataScreen.kt`:
-/// - Export full backup (.zip or encrypted .zip.enc), PDF book, Markdown bundle, Plain-text bundle
-/// - Import backup archive (.zip / .zip.enc / .json) with Merge or Replace, or Markdown/Text file
+/// The journal as a file: taking it out, and bringing backups and texts in.
 public struct DataView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var backupService: BackupService
     @Environment(\.journalPalette) private var palette
 
-    @State private var shareItem: SharePayload? = nil
+    @State private var shareItem: SharePayload?
     @State private var showingImporter = false
-    @State private var importMode: ImportMode = .merge
-    @State private var statusMessage: String? = nil
-    @State private var pendingEncryptedData: Data? = nil
-    @State private var decryptPassphrase: String = ""
+    /// A copy of the chosen file, waiting for the user to say what to do with it.
+    @State private var chosen: Chosen?
+    @State private var locked: LockedFile?
+    @State private var notice: Notice?
+
+    private struct Chosen {
+        let url: URL
+        let name: String
+    }
 
     public init() {}
 
     public var body: some View {
         List {
-            if let status = statusMessage {
-                Section {
-                    Text(status)
-                        .font(.subheadline)
-                        .foregroundStyle(palette.primary)
+            if let job = backupService.job {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(job).foregroundStyle(palette.onSurface)
                 }
-                .listRowBackground(palette.primaryContainer.opacity(0.4))
+                .listRowBackground(palette.surfaceContainer)
+            } else if let notice {
+                NoticeText(notice)
+                    .listRowBackground(palette.surfaceContainer)
             }
 
-            Section("Export") {
-                Button {
-                    exportFullZip(encrypted: false)
-                } label: {
-                    dataRow("archivebox", "Full backup (.zip)", "All entries, habits, templates, and media")
+            Section {
+                row("archivebox", "Full backup", "Everything, with photos and voice notes (.zip)") { export(.backup(encrypted: false)) }
+                row("lock.doc", "Encrypted backup", "Opens only with your backup passphrase") {
+                    if KeychainStore.get(.backupPassphrase).isEmpty {
+                        notice = Notice(text: "Choose a passphrase on the Backup page first, under Encryption.", isError: true)
+                    } else {
+                        export(.backup(encrypted: true))
+                    }
                 }
-
-                Button {
-                    exportFullZip(encrypted: true)
-                } label: {
-                    dataRow("lock.doc", "Encrypted backup (.zip.enc)", "Uses your configured backup passphrase")
-                }
-
-                Button {
-                    exportPDF()
-                } label: {
-                    dataRow("doc.richtext", "Export as PDF", "Formatted book of your journal entries")
-                }
-
-                Button {
-                    exportMarkdown()
-                } label: {
-                    dataRow("doc.plaintext", "Export as Markdown (.md)", "Front-matter + Markdown for every entry")
-                }
-
-                Button {
-                    exportPlainText()
-                } label: {
-                    dataRow("text.alignleft", "Export as Plain Text (.txt)", "Readable in any text editor")
-                }
+                row("doc.richtext", "PDF", "A book of your journal, with the photos") { export(.pdf) }
+                row("doc.plaintext", "Markdown", "One text file with the formatting (.md)") { export(.markdown) }
+                row("text.alignleft", "Plain text", "Readable in any text editor (.txt)") { export(.plainText) }
+            } header: {
+                Text("Export")
             }
             .listRowBackground(palette.surfaceContainer)
 
-            Section("Import") {
-                Picker("When importing backups", selection: $importMode) {
-                    ForEach(ImportMode.allCases, id: \.self) { m in
-                        Text(m.label).tag(m)
-                    }
-                }
-
-                Button {
-                    appState.lockManager.expectExternalScreen()
-                    showingImporter = true
-                } label: {
-                    dataRow("square.and.arrow.down", "Import backup, JSON, Markdown, or Text", "Re-importing never duplicates entries in Merge mode")
-                }
+            Section {
+                row("square.and.arrow.down", "Import a file", "A backup of Journal for iPhone or Android, or a text") { showingImporter = true }
+            } header: {
+                Text("Import")
+            } footer: {
+                Text("Importing the same backup twice doesn't make entries appear twice.")
             }
             .listRowBackground(palette.surfaceContainer)
         }
@@ -87,144 +69,89 @@ public struct DataView: View {
         .sheet(item: $shareItem) { payload in
             ActivityShareSheet(items: payload.items)
         }
-        .fileImporter(
-            isPresented: $showingImporter,
-            allowedContentTypes: [.zip, .json, .plainText, .data],
-            allowsMultipleSelection: false
-        ) { result in
-            handleImport(result)
+        // Encrypted backups have an ending that no app has claimed, so every file can be chosen.
+        .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.item]) { choose($0) }
+        .confirmationDialog(
+            "Import \(chosen?.name ?? "")",
+            isPresented: Binding(get: { chosen != nil }, set: { if !$0 { chosen = nil } }), titleVisibility: .visible, presenting: chosen
+        ) { file in
+            Button("Add what is missing here") { takeOver(file, .merge) }
+            Button("Replace everything", role: .destructive) { takeOver(file, .replace) }
+            Button("Cancel", role: .cancel) { try? FileManager.default.removeItem(at: file.url) }
+        } message: { _ in
+            Text("Adding keeps the newer version of each entry. Replacing first deletes everything that is in the journal on this phone.")
         }
-        .alert("Encrypted backup", isPresented: Binding(
-            get: { pendingEncryptedData != nil },
-            set: { if !$0 { pendingEncryptedData = nil } }
-        )) {
-            SecureField("Passphrase", text: $decryptPassphrase)
-            Button("Decrypt & Import") {
-                if let data = pendingEncryptedData {
-                    do {
-                        let report = try appState.repository.importArchiveData(data, passphrase: decryptPassphrase, mode: importMode)
-                        appState.refresh()
-                        statusMessage = "Imported: \(report.summary)"
-                    } catch {
-                        statusMessage = "Import failed: \(error.localizedDescription)"
-                    }
+        .passphrasePrompt($locked) { notice = $0 }
+    }
+
+    private func row(_ icon: String, _ title: String, _ sub: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .foregroundStyle(palette.primary)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(palette.onSurface)
+                    Text(sub).font(.caption).foregroundStyle(palette.onSurfaceVariant)
                 }
-                pendingEncryptedData = nil
-                decryptPassphrase = ""
             }
-            Button("Cancel", role: .cancel) {
-                pendingEncryptedData = nil
-                decryptPassphrase = ""
-            }
-        } message: {
-            Text("Enter the passphrase used to encrypt this backup.")
+            .padding(.vertical, 2)
         }
+        .disabled(backupService.job != nil)
     }
 
-    private func dataRow(_ icon: String, _ title: String, _ sub: String) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon)
-                .foregroundStyle(palette.primary)
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).foregroundStyle(palette.onSurface)
-                Text(sub).font(.caption).foregroundStyle(palette.onSurfaceVariant)
-            }
-        }
-        .padding(.vertical, 2)
-    }
-
-    private func exportFullZip(encrypted: Bool) {
-        do {
-            let pass = KeychainStore.get(.backupPassphrase)
-            if encrypted && pass.isEmpty {
-                statusMessage = "Set a backup passphrase in Backup settings first."
-                return
-            }
-            let (name, data) = try backupService.buildBackupPayload(
-                includeMedia: appState.backupSettings.includeMedia,
-                encrypt: encrypted,
-                passphrase: pass
-            )
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-            try data.write(to: url, options: .atomic)
-            appState.lockManager.expectExternalScreen()
-            shareItem = SharePayload(items: [url])
-        } catch {
-            statusMessage = "Export failed: \(error.localizedDescription)"
-        }
-    }
-
-    private func exportPDF() {
-        let entries = appState.activeEntries
-        guard !entries.isEmpty else {
-            statusMessage = "No entries to export."
+    private func export(_ kind: BackupService.Export) {
+        var needsEntries = true
+        if case .backup = kind { needsEntries = false }
+        if needsEntries, appState.activeEntries.isEmpty {
+            notice = Notice(text: "There are no entries to export yet.", isError: true)
             return
         }
-        if let url = backupService.renderPDF(entries: entries, title: "Journal-Export") {
-            appState.lockManager.expectExternalScreen()
-            shareItem = SharePayload(items: [url])
-        } else {
-            statusMessage = "Could not generate PDF."
-        }
-    }
-
-    private func exportMarkdown() {
-        let md = appState.repository.exportMarkdownBundle()
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Journal-Export.md")
-        do {
-            try md.write(to: url, atomically: true, encoding: .utf8)
-            appState.lockManager.expectExternalScreen()
-            shareItem = SharePayload(items: [url])
-        } catch {
-            statusMessage = "Export failed: \(error.localizedDescription)"
-        }
-    }
-
-    private func exportPlainText() {
-        let txt = appState.repository.exportPlainTextBundle()
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Journal-Export.txt")
-        do {
-            try txt.write(to: url, atomically: true, encoding: .utf8)
-            appState.lockManager.expectExternalScreen()
-            shareItem = SharePayload(items: [url])
-        } catch {
-            statusMessage = "Export failed: \(error.localizedDescription)"
-        }
-    }
-
-    private func handleImport(_ result: Result<[URL], Error>) {
-        guard case .success(let urls) = result, let url = urls.first else { return }
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-
-        guard let data = try? Data(contentsOf: url) else {
-            statusMessage = "Could not read file."
-            return
-        }
-
-        if BackupCrypto.isEncrypted(data) {
-            decryptPassphrase = KeychainStore.get(.backupPassphrase)
-            pendingEncryptedData = data
-            return
-        }
-
-        let ext = url.pathExtension.lowercased()
-        if ext == "md" || ext == "txt" {
-            if let text = String(data: data, encoding: .utf8) {
-                let rep = appState.repository.importMarkdownOrText(fileName: url.lastPathComponent, content: text)
-                appState.refresh()
-                statusMessage = "Imported: \(rep.summary)"
+        notice = nil
+        Task {
+            do {
+                shareItem = SharePayload(items: [try await backupService.export(kind)])
+            } catch {
+                notice = Notice(text: "The export failed. \(error.localizedDescription)", isError: true)
             }
-            return
         }
+    }
 
+    // MARK: - Import
+
+    private func choose(_ result: Result<URL, Error>) {
+        notice = nil
         do {
-            let rep = try appState.repository.importArchiveData(data, passphrase: nil, mode: importMode)
-            appState.refresh()
-            statusMessage = "Imported: \(rep.summary)"
+            let url = try result.get()
+            let copy = JournalRepository.temporaryFile("import")
+            let name = url.lastPathComponent
+            Task {
+                do {
+                    // The app may only read the file for now, and it may still have to come from iCloud.
+                    try await backupService.run("Reading the file…") {
+                        let isOpen = url.startAccessingSecurityScopedResource()
+                        defer { if isOpen { url.stopAccessingSecurityScopedResource() } }
+                        try FileManager.default.copyItem(at: url, to: copy)
+                    }
+                    let file = Chosen(url: copy, name: name)
+                    if ["md", "markdown", "txt"].contains(url.pathExtension.lowercased()) { takeOver(file, .merge) } else { chosen = file }
+                } catch {
+                    notice = Notice(text: "The file could not be read. \(error.localizedDescription)", isError: true)
+                }
+            }
         } catch {
-            statusMessage = "Import failed: \(error.localizedDescription)"
+            notice = Notice(text: "The file could not be read. \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    private func takeOver(_ file: Chosen, _ mode: ImportMode) {
+        Task {
+            if let result = await backupService.takeOver(file.url, mode: mode, name: file.name) {
+                notice = result
+            } else {
+                locked = LockedFile(url: file.url, mode: mode)
+            }
         }
     }
 }

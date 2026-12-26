@@ -32,7 +32,14 @@ public struct HabitEditorSheet: View {
     @State private var reminderEnabled: Bool
     @State private var reminderDate: Date
 
-    private let daysLetters = ["M", "T", "W", "T", "F", "S", "S"]
+    @EnvironmentObject private var appState: AppState
+
+    /// nil if it is not a number above 0.
+    private var target: Double? {
+        guard type == .numeric else { return 1 }
+        guard let value = JournalFmt.parseNumber(targetValueText), value > 0 else { return nil }
+        return value
+    }
 
     public init(habit: Habit?, onSave: @escaping (Habit) -> Void) {
         self.existingHabit = habit
@@ -86,7 +93,8 @@ public struct HabitEditorSheet: View {
                         Text("Habit name")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.primary)
-                        TextField("e.g. Meditate, Drink water, Write daily", text: $name)
+                        TextField("Drink water, Write daily…", text: $name)
+                            .accessibilityLabel("Habit name")
                             .padding(12)
                             .background(palette.surfaceContainerHigh)
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -98,8 +106,8 @@ public struct HabitEditorSheet: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.primary)
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(JournalPalettes.habitColors, id: \.self) { c in
+                            HStack(spacing: 2) {
+                                ForEach(Array(JournalPalettes.habitColors.enumerated()), id: \.element) { index, c in
                                     let isSel = color == c
                                     Button { color = c } label: {
                                         ZStack {
@@ -111,10 +119,15 @@ public struct HabitEditorSheet: View {
                                                 Image(systemName: "checkmark")
                                                     .font(.system(size: 14, weight: .bold))
                                                     .foregroundStyle(.white)
+                                                    .accessibilityHidden(true)
                                             }
                                         }
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
+                                    .accessibilityLabel("Color \(index + 1)")
+                                    .accessibilityAddTraits(isSel ? .isSelected : [])
                                 }
                             }
                             .padding(.vertical, 2)
@@ -137,11 +150,13 @@ public struct HabitEditorSheet: View {
                                             .background(isSel ? selectedColor.opacity(0.25) : palette.surfaceContainer)
                                             .overlay(Circle().stroke(isSel ? selectedColor : Color.clear, lineWidth: 2))
                                             .clipShape(Circle())
+                                            .frame(minHeight: 44)
                                     }
                                     .buttonStyle(.plain)
+                                    .accessibilityAddTraits(isSel ? .isSelected : [])
                                 }
                             }
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, 2)
                         }
                     }
 
@@ -168,6 +183,7 @@ public struct HabitEditorSheet: View {
                                         .font(.caption2)
                                         .foregroundStyle(palette.onSurfaceVariant)
                                     TextField(journalLinked ? "200" : "8", text: $targetValueText)
+                                        .accessibilityLabel("Daily target")
                                         .keyboardType(.decimalPad)
                                         .padding(10)
                                         .background(palette.surfaceContainerHigh)
@@ -183,11 +199,19 @@ public struct HabitEditorSheet: View {
                                         get: { journalLinked ? "words" : unit },
                                         set: { unit = $0 }
                                     ))
+                                    .accessibilityLabel("Unit")
+                                    .autocorrectionDisabled()
+                                    .textInputAutocapitalization(.never)
                                     .disabled(journalLinked)
                                     .padding(10)
                                     .background(palette.surfaceContainerHigh.opacity(journalLinked ? 0.5 : 1))
                                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 }
+                            }
+                            if target == nil {
+                                Text("The target has to be a number above 0.")
+                                    .font(.caption)
+                                    .foregroundStyle(palette.error)
                             }
                         }
                     }
@@ -206,7 +230,7 @@ public struct HabitEditorSheet: View {
                                 .foregroundStyle(palette.onSurfaceVariant)
                         }
                         Spacer()
-                        Toggle("", isOn: Binding(get: { journalLinked }, set: { setJournalLinked($0) }))
+                        Toggle("Fill in from my journaling", isOn: Binding(get: { journalLinked }, set: { setJournalLinked($0) }))
                             .labelsHidden()
                             .tint(palette.primary)
                     }
@@ -229,9 +253,9 @@ public struct HabitEditorSheet: View {
                             }
 
                             if frequencyType == .specificDays {
-                                HStack {
-                                    ForEach(0..<7, id: \.self) { idx in
-                                        let bit = 1 << idx
+                                HStack(spacing: 0) {
+                                    ForEach(Weekday.week(from: appState.settings.effectiveWeekStartIso)) { weekday in
+                                        let bit = 1 << (weekday.iso - 1)
                                         let isSel = (daysOfWeek & bit) != 0
                                         Button {
                                             if isSel {
@@ -240,35 +264,39 @@ public struct HabitEditorSheet: View {
                                                 daysOfWeek |= bit
                                             }
                                         } label: {
-                                            Text(daysLetters[idx])
+                                            Text(weekday.letter)
                                                 .font(.caption.weight(.bold))
                                                 .frame(width: 36, height: 36)
                                                 .background(isSel ? selectedColor : palette.surfaceContainerHighest)
                                                 .foregroundStyle(isSel ? .white : palette.onSurface)
                                                 .clipShape(Circle())
+                                                .frame(maxWidth: .infinity, minHeight: 44)
+                                                .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
-                                        if idx < 6 { Spacer() }
+                                        .accessibilityLabel(weekday.name)
+                                        .accessibilityAddTraits(isSel ? .isSelected : [])
                                     }
                                 }
                             }
 
                             if frequencyType == .daysPerWeek {
-                                HStack(spacing: 8) {
-                                    Text("Days/week:")
-                                        .font(.caption)
-                                        .foregroundStyle(palette.onSurfaceVariant)
+                                HStack(spacing: 0) {
                                     ForEach(1...7, id: \.self) { num in
                                         let isSel = targetDaysPerWeek == num
                                         Button { targetDaysPerWeek = num } label: {
                                             Text("\(num)")
                                                 .font(.caption.weight(.bold))
-                                                .frame(width: 30, height: 30)
+                                                .frame(width: 36, height: 36)
                                                 .background(isSel ? selectedColor : palette.surfaceContainerHighest)
                                                 .foregroundStyle(isSel ? .white : palette.onSurface)
                                                 .clipShape(Circle())
+                                                .frame(maxWidth: .infinity, minHeight: 44)
+                                                .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
+                                        .accessibilityLabel(num == 1 ? "1 day a week" : "\(num) days a week")
+                                        .accessibilityAddTraits(isSel ? .isSelected : [])
                                     }
                                 }
                             }
@@ -279,6 +307,7 @@ public struct HabitEditorSheet: View {
                                     .font(.caption)
                                     .foregroundStyle(palette.onSurfaceVariant)
                                 TextField("Why do you want to build this habit?", text: $description, axis: .vertical)
+                                    .accessibilityLabel("Description")
                                     .lineLimit(2...4)
                                     .padding(10)
                                     .background(palette.surfaceContainerHigh)
@@ -324,7 +353,7 @@ public struct HabitEditorSheet: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Save") { saveHabit() }
                         .fontWeight(.semibold)
-                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || target == nil)
                 }
             }
         }
@@ -341,13 +370,12 @@ public struct HabitEditorSheet: View {
             switch frequencyType {
             case .everyDay: return "Every day"
             case .specificDays: return "Specific days of week"
-            case .daysPerWeek: return "\(targetDaysPerWeek) days per week"
+            case .daysPerWeek: return targetDaysPerWeek == 1 ? "1 day a week" : "\(targetDaysPerWeek) days a week"
             }
         }()
         if reminderEnabled {
             let comps = Calendar.current.dateComponents([.hour, .minute], from: reminderDate)
-            let rt = String(format: "%02d:%02d", comps.hour ?? 9, comps.minute ?? 0)
-            return "\(base) • Remind at \(rt)"
+            return "\(base) • Reminder at \(JournalFmt.clock(hour: comps.hour ?? 9, minute: comps.minute ?? 0))"
         }
         return base
     }
@@ -363,11 +391,11 @@ public struct HabitEditorSheet: View {
                 .clipShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func saveHabit() {
-        let parsed = Double(targetValueText) ?? 1.0
-        let target = type == .yesNo ? 1.0 : max(1.0, parsed)
+        guard let target else { return }
         var rt: String? = nil
         if reminderEnabled {
             let comps = Calendar.current.dateComponents([.hour, .minute], from: reminderDate)

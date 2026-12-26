@@ -17,8 +17,15 @@ public struct HabitsView: View {
     @State private var editingHabit: Habit? = nil
     @State private var inspectingHabitId: String? = nil
     @State private var showArchived = false
+    /// The editor opens once the details are gone: two sheets can't be on the screen at once.
+    @State private var editNext: Habit? = nil
 
-    private var today: Int64 { EpochDay.today() }
+    private var today: Int64 { appState.today }
+    /// The first day of the week that is shown.
+    private var weekStart: Int64 {
+        let first = appState.settings.effectiveWeekStartIso
+        return selectedDay - Int64((EpochDay.isoWeekday(for: selectedDay) - first + 7) % 7)
+    }
     private var isToday: Bool { selectedDay == today }
 
     private var dayHabits: [HabitProgress] {
@@ -30,8 +37,7 @@ public struct HabitsView: View {
     }
 
     private var completedDaysInWeek: Set<Int64> {
-        let isoDow = EpochDay.isoWeekday(for: selectedDay)
-        let weekStart = selectedDay - Int64(isoDow - 1)
+        let weekStart = weekStart
         let weekEnd = weekStart + 6
         return Set(appState.habitRecords.filter { $0.completed && $0.dayEpoch >= weekStart && $0.dayEpoch <= weekEnd }.map(\.dayEpoch))
     }
@@ -53,8 +59,9 @@ public struct HabitsView: View {
                                 .font(.headline.weight(.bold))
                                 .foregroundStyle(palette.primary)
                             Spacer()
+                            // A habit that was done on a day off counts on both sides.
                             let doneCount = dayHabits.filter(\.isCompleted).count
-                            let schedCount = dayHabits.filter(\.isScheduled).count
+                            let schedCount = dayHabits.filter { $0.isScheduled || $0.isCompleted }.count
                             if schedCount > 0 {
                                 Text("\(doneCount) of \(schedCount) done")
                                     .font(.caption.weight(.medium))
@@ -66,9 +73,9 @@ public struct HabitsView: View {
                         if dayHabits.isEmpty {
                             EmptyStateView(
                                 icon: "target",
-                                title: "No habits tracked yet",
-                                message: "Build good habits step by step.\nTap below to add your first habit.",
-                                actionTitle: "Create your first habit"
+                                title: archivedProgress.isEmpty ? "No habits yet" : "All your habits are archived",
+                                message: "Something small you would like to do more often: a walk, a glass of water, a page in here.",
+                                actionTitle: archivedProgress.isEmpty ? "Create your first habit" : "Create a habit"
                             ) {
                                 showingCreateSheet = true
                             }
@@ -112,26 +119,20 @@ public struct HabitsView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
                 }
+                .accessibilityLabel("New habit")
                 .padding(.trailing, 18)
                 .padding(.bottom, 16)
             }
             .navigationTitle("Habits")
             .toolbar {
-                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     if !isToday {
-                        Button {
-                            selectedDay = today
-                        } label: {
-                            Label("Today", systemImage: "calendar.badge.clock")
-                                .font(.caption.weight(.semibold))
-                        }
-                    }
-                    Button {
-                        showingCreateSheet = true
-                    } label: {
-                        Image(systemName: "plus")
+                        Button("Today") { selectedDay = today }
                     }
                 }
+            }
+            .onChange(of: appState.today) { [before = appState.today] now in
+                if selectedDay == before { selectedDay = now }
             }
             .sheet(isPresented: $showingCreateSheet) {
                 HabitEditorSheet(habit: nil) { saved in
@@ -150,7 +151,10 @@ public struct HabitsView: View {
             .sheet(isPresented: Binding(
                 get: { inspectingHabitId != nil },
                 set: { if !$0 { inspectingHabitId = nil } }
-            )) {
+            ), onDismiss: {
+                editingHabit = editNext
+                editNext = nil
+            }) {
                 if let hid = inspectingHabitId,
                    let prog = appState.habitProgress(forDay: selectedDay, includeArchived: true).first(where: { $0.habit.id == hid }) {
                     HabitDetailSheet(
@@ -159,11 +163,8 @@ public struct HabitsView: View {
                         onToggleDay: { day in appState.toggleHabit(habitId: hid, dayEpoch: day) },
                         onSetValue: { day, val, notes in appState.setHabitValue(habitId: hid, dayEpoch: day, value: val, notes: notes) },
                         onEdit: {
-                            let h = prog.habit
+                            editNext = prog.habit
                             inspectingHabitId = nil
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                                editingHabit = h
-                            }
                         },
                         onArchive: { archived in
                             appState.archiveHabit(id: hid, archived: archived)
@@ -184,9 +185,8 @@ public struct HabitsView: View {
     // MARK: - WeekCalendarBar (7-day strip with completion dots)
 
     private var weekCalendarBar: some View {
-        let isoDow = EpochDay.isoWeekday(for: selectedDay)
-        let startOfWeek = selectedDay - Int64(isoDow - 1)
-        let letters = ["M", "T", "W", "T", "F", "S", "S"]
+        let startOfWeek = weekStart
+        let weekdays = Weekday.week(from: appState.settings.effectiveWeekStartIso)
         let completedDays = completedDaysInWeek
 
         return AppCard(color: palette.surfaceContainerLow) {
@@ -196,8 +196,10 @@ public struct HabitsView: View {
                         Image(systemName: "chevron.left")
                             .font(.subheadline)
                             .foregroundStyle(palette.onSurface)
-                            .frame(width: 32, height: 32)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .accessibilityLabel("Previous week")
                     Spacer()
                     Text(JournalFmt.monthYear(epochDay: selectedDay))
                         .font(.subheadline.weight(.semibold))
@@ -207,8 +209,10 @@ public struct HabitsView: View {
                         Image(systemName: "chevron.right")
                             .font(.subheadline)
                             .foregroundStyle(palette.onSurface)
-                            .frame(width: 32, height: 32)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .accessibilityLabel("Next week")
                 }
 
                 HStack(spacing: 4) {
@@ -223,7 +227,7 @@ public struct HabitsView: View {
                             selectedDay = day
                         } label: {
                             VStack(spacing: 4) {
-                                Text(letters[i])
+                                Text(weekdays[i].letter)
                                     .font(.caption2)
                                     .foregroundStyle(isSel ? palette.onPrimaryContainer : palette.onSurfaceVariant)
                                 ZStack {
@@ -231,6 +235,8 @@ public struct HabitsView: View {
                                         Circle().stroke(palette.primary, lineWidth: 1.5)
                                     }
                                     Text("\(dayNum)")
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.5)
                                         .font(.subheadline.weight(isSel || isT ? .bold : .regular))
                                         .foregroundStyle(isSel ? palette.onPrimaryContainer : (isT ? palette.primary : palette.onSurface))
                                 }
@@ -243,8 +249,11 @@ public struct HabitsView: View {
                             .padding(.vertical, 6)
                             .background(isSel ? palette.primaryContainer : Color.clear)
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(JournalFmt.fullDate(epochDay: day) + (hasDone ? ", habits done" : ""))
+                        .accessibilityAddTraits(isSel ? .isSelected : [])
                     }
                 }
             }
@@ -260,7 +269,9 @@ public struct HabitsView: View {
         let isDone = prog.isCompleted
 
         return AppCard {
-            HStack(spacing: 14) {
+            HStack(spacing: 8) {
+              Button { inspectingHabitId = habit.id } label: {
+                HStack(spacing: 14) {
                 // Emoji circle icon
                 ZStack {
                     Circle()
@@ -280,7 +291,7 @@ public struct HabitsView: View {
                         Text(habit.name)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(palette.onSurface)
-                            .lineLimit(1)
+                            .lineLimit(2)
                         if habit.journalLinked {
                             Image(systemName: "pencil")
                                 .font(.caption2)
@@ -288,6 +299,7 @@ public struct HabitsView: View {
                         }
                         if prog.currentStreak > 0 {
                             Text("\(prog.currentStreak)d")
+                                .accessibilityLabel(", \(JournalFmt.count(prog.currentStreak, "day")) in a row")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(palette.onSurfaceVariant)
                                 .padding(.horizontal, 6)
@@ -298,9 +310,9 @@ public struct HabitsView: View {
                     }
 
                     if habit.type == .numeric {
-                        Text("\(JournalFmt.number(prog.currentValue)) / \(JournalFmt.number(habit.targetValue)) \(habit.unit)")
+                        Text(JournalFmt.amount(prog))
                             .font(.caption.weight(isDone ? .semibold : .regular))
-                            .foregroundStyle(isDone ? hColor : palette.onSurfaceVariant)
+                            .foregroundStyle(palette.onSurfaceVariant)
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
                                 Capsule().fill(hColor.opacity(0.2))
@@ -314,8 +326,8 @@ public struct HabitsView: View {
                         let sched: String = {
                             switch habit.frequencyType {
                             case .everyDay: return "Every day"
-                            case .specificDays: return "Scheduled"
-                            case .daysPerWeek: return "\(habit.targetDaysPerWeek)x / week"
+                            case .specificDays: return prog.isScheduled ? "Planned for this day" : "Not planned for this day"
+                            case .daysPerWeek: return "\(JournalFmt.count(habit.targetDaysPerWeek, "day")) a week"
                             }
                         }()
                         Text(sched)
@@ -324,57 +336,18 @@ public struct HabitsView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-
-                // Right action: Yes/No circle or Numeric +/- steppers
-                if habit.type == .yesNo {
-                    Button {
-                        appState.toggleHabit(habitId: habit.id, dayEpoch: selectedDay)
-                    } label: {
-                        ZStack {
-                            Circle()
-                                .fill(isDone ? hColor : Color.clear)
-                                .overlay(Circle().stroke(isDone ? hColor : palette.outline, lineWidth: 2))
-                                .frame(width: 38, height: 38)
-                            if isDone {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 16, weight: .bold))
-                                    .foregroundStyle(.white)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    HStack(spacing: 6) {
-                        Button {
-                            appState.incrementHabit(habitId: habit.id, dayEpoch: selectedDay, delta: -1)
-                        } label: {
-                            Image(systemName: "minus")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(palette.onSurface)
-                                .frame(width: 32, height: 32)
-                                .background(palette.surfaceContainerHighest)
-                                .clipShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            appState.incrementHabit(habitId: habit.id, dayEpoch: selectedDay, delta: 1)
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(isDone ? .white : palette.onPrimaryContainer)
-                                .frame(width: 32, height: 32)
-                                .background(isDone ? hColor : palette.primaryContainer)
-                                .clipShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                    }
                 }
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .accessibilityElement(children: .combine)
+              .accessibilityHint("Opens the details")
+
+                HabitControls(progress: prog, day: selectedDay)
             }
-            .padding(14)
-        }
-        .onTapGesture {
-            inspectingHabitId = habit.id
+            .padding(.leading, 14)
+            .padding(.trailing, 8)
+            .padding(.vertical, 12)
         }
     }
 }

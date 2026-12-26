@@ -20,6 +20,8 @@ public struct TimelineView: View {
     @State private var showingBatchMove = false
     @State private var confirmingBatchDelete = false
     @State private var openBackupFromNudge = false
+    @State private var openEntryId: String? = nil
+    @FocusState private var isTyping: Bool
 
     private var isSelecting: Bool { !selectedIds.isEmpty }
     private var hasQueryOrFilter: Bool {
@@ -60,12 +62,13 @@ public struct TimelineView: View {
                 palette.background.ignoresSafeArea()
 
                 VStack(spacing: 0) {
-                    if isSearching && !isSelecting {
-                        searchBar
+                    // They stay while entries are chosen: without them the list would jump under the finger.
+                    Group {
+                        if isSearching { searchBar }
+                        if appState.notebooks.count > 1 { notebookStrip }
                     }
-                    if appState.notebooks.count > 1 && !isSelecting {
-                        notebookStrip
-                    }
+                    .disabled(isSelecting)
+                    .opacity(isSelecting ? 0.4 : 1)
                     if hasQueryOrFilter {
                         activeFiltersBar
                     }
@@ -122,7 +125,7 @@ public struct TimelineView: View {
                 }
 
                 // Floating "Write" FAB
-                if !isSelecting {
+                if !isSelecting && !isTyping {
                     Button {
                         appState.openNewEntry(journalId: appState.selectedNotebookId)
                     } label: {
@@ -157,6 +160,7 @@ public struct TimelineView: View {
                             } label: {
                                 Image(systemName: "folder")
                             }
+                            .accessibilityLabel("Move to a journal")
                         }
                         Button(role: .destructive) {
                             confirmingBatchDelete = true
@@ -164,6 +168,7 @@ public struct TimelineView: View {
                             Image(systemName: "trash")
                                 .foregroundStyle(palette.error)
                         }
+                        .accessibilityLabel("Delete")
                     }
                 } else {
                     ToolbarItemGroup(placement: .navigationBarTrailing) {
@@ -173,6 +178,7 @@ public struct TimelineView: View {
                         } label: {
                             Image(systemName: isSearching ? "xmark" : "magnifyingglass")
                         }
+                        .accessibilityLabel(isSearching ? "Close the search" : "Search")
                         Button {
                             showingFilters = true
                         } label: {
@@ -189,6 +195,7 @@ public struct TimelineView: View {
                                 }
                             }
                         }
+                        .accessibilityLabel(appState.filter.activeCount > 0 ? "Filter, \(appState.filter.activeCount) on" : "Filter")
                     }
                 }
             }
@@ -204,7 +211,10 @@ public struct TimelineView: View {
                 .environmentObject(appState.backupService)
                 .journalTheme(appState.settings)
             }
-            .confirmationDialog("Move \(selectedIds.count) entries to journal", isPresented: $showingBatchMove, titleVisibility: .visible) {
+            .navigationDestination(isPresented: Binding(get: { openEntryId != nil }, set: { if !$0 { openEntryId = nil } })) {
+                if let openEntryId { EntryDetailView(entryId: openEntryId) }
+            }
+            .confirmationDialog("Move \(JournalFmt.count(selectedIds.count, "entry")) to…", isPresented: $showingBatchMove, titleVisibility: .visible) {
                 ForEach(appState.notebooks) { nb in
                     Button(nb.name) {
                         appState.moveEntries(ids: Array(selectedIds), toJournalId: nb.id)
@@ -232,6 +242,10 @@ public struct TimelineView: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(palette.onSurfaceVariant)
             TextField("Search entries, #tags, people…", text: $appState.searchQuery)
+                .accessibilityLabel("Search")
+                .focused($isTyping)
+                .onAppear { isTyping = true }
+                .submitLabel(.search)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             if !appState.searchQuery.isEmpty {
@@ -240,7 +254,10 @@ public struct TimelineView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(palette.onSurfaceVariant)
+                        .frame(width: 32, height: 28)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel("Clear the search")
             }
         }
         .padding(.horizontal, 12)
@@ -280,8 +297,10 @@ public struct TimelineView: View {
             .background(isSelected ? palette.primaryContainer : palette.surfaceContainerHigh)
             .foregroundStyle(isSelected ? palette.onPrimaryContainer : palette.onSurfaceVariant)
             .clipShape(Capsule())
+            .contentShape(Capsule().inset(by: -6))
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var activeFiltersBar: some View {
@@ -303,9 +322,9 @@ public struct TimelineView: View {
             }
             if appState.filter.fromDay != nil || appState.filter.toDay != nil {
                 let bits = [
-                    appState.filter.fromDay.map { EpochDay.isoString(for: $0) },
-                    appState.filter.toDay.map { EpochDay.isoString(for: $0) },
-                ].compactMap { $0 }.joined(separator: " – ")
+                    appState.filter.fromDay.map { "from " + JournalFmt.date(EpochDay.millis($0)) },
+                    appState.filter.toDay.map { "until " + JournalFmt.date(EpochDay.millis($0)) },
+                ].compactMap { $0 }.joined(separator: " ")
                 Text(bits).font(.caption.weight(.semibold)).foregroundStyle(palette.primary)
             }
             ForEach(Array(appState.filter.tags).sorted(), id: \.self) { t in
@@ -329,7 +348,7 @@ public struct TimelineView: View {
     private var timelineList: some View {
         ScrollView {
             LazyVStack(spacing: 8, pinnedViews: [.sectionHeaders]) {
-                if !hasQueryOrFilter && !isSelecting {
+                if !hasQueryOrFilter {
                     if !appState.backupSettings.anyActive && appState.activeEntries.count >= 3 && !appState.settings.backupNudgeDismissed {
                         backupNudgeCard
                     }
@@ -349,22 +368,19 @@ public struct TimelineView: View {
                                 : nil
                             let thumbURL = entry.firstPhoto.map { appState.mediaURL(for: $0.fileName) }
 
-                            if isSelecting {
-                                EntryCard(entry: entry, journalColor: jc, photoURL: thumbURL, selected: selectedIds.contains(entry.id))
-                                    .onTapGesture { toggleSelect(entry.id) }
-                            } else {
-                                NavigationLink {
-                                    EntryDetailView(entryId: entry.id)
-                                } label: {
-                                    EntryCard(entry: entry, journalColor: jc, photoURL: thumbURL, selected: false)
+                            // A tap opens the entry, a long press starts choosing several.
+                            EntryCard(entry: entry, journalColor: jc, photoURL: thumbURL, selected: selectedIds.contains(entry.id))
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    if isSelecting { toggleSelect(entry.id) } else { openEntryId = entry.id }
                                 }
-                                .buttonStyle(.plain)
-                                .simultaneousGesture(
-                                    LongPressGesture(minimumDuration: 0.45).onEnded { _ in
-                                        toggleSelect(entry.id)
-                                    }
-                                )
-                            }
+                                .onLongPressGesture(minimumDuration: 0.45) {
+                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                    toggleSelect(entry.id)
+                                }
+                                .accessibilityElement(children: .combine)
+                                .accessibilityAddTraits(selectedIds.contains(entry.id) ? [.isButton, .isSelected] : .isButton)
+                                .accessibilityAction(named: "Select") { toggleSelect(entry.id) }
                         }
                     } header: {
                         HStack {
@@ -385,6 +401,9 @@ public struct TimelineView: View {
             .padding(.top, 4)
             .padding(.bottom, 96)
         }
+        .scrollDismissesKeyboard(.immediately)
+        // Another choice of entries starts at the top.
+        .id("\(appState.searchQuery)|\(appState.filter)|\(appState.selectedNotebookId ?? "")")
     }
 
     private var promptCard: some View {
@@ -404,10 +423,14 @@ public struct TimelineView: View {
                         Image(systemName: "arrow.clockwise")
                             .font(.subheadline)
                             .foregroundStyle(palette.onPrimaryContainer)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .padding(-12)
+                    .accessibilityLabel("Another idea")
                 }
                 Text(appState.dailyPrompt)
-                    .font(.system(size: 16, design: .serif))
+                    .font(writing.font(size: 16))
                     .foregroundStyle(palette.onPrimaryContainer)
                 Button("Write about this") {
                     appState.openNewEntry(journalId: appState.selectedNotebookId, prompt: appState.dailyPrompt)
@@ -470,7 +493,7 @@ public struct TimelineView: View {
                         EntryDetailView(entryId: e.id)
                     } label: {
                         HStack(spacing: 10) {
-                            Text("\(y)")
+                            Text(String(y))
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(palette.onSurface)
                             Text(e.title.isEmpty ? (e.preview.isEmpty ? "Photo" : e.preview) : e.title)
@@ -545,9 +568,11 @@ private struct FilterSheetView: View {
                                             .fill(on ? palette.primaryContainer : palette.surfaceContainerHigh)
                                         VectorMoodIcon(mood: m, size: 22)
                                     }
-                                    .frame(width: 48, height: 42)
+                                    .frame(width: 48, height: 44)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel(m.label)
+                                .accessibilityAddTraits(on ? .isSelected : [])
                             }
                         }
                     }
@@ -580,6 +605,8 @@ private struct FilterSheetView: View {
                             DatePicker("Start", selection: $fromDate, displayedComponents: .date)
                                 .onChange(of: fromDate) { d in
                                     filter.fromDay = EpochDay.from(date: d)
+                                    // The end moves along, or nothing could be found.
+                                    if useToDate, toDate < d { toDate = d }
                                 }
                         }
                         Toggle("To date", isOn: $useToDate)
@@ -590,6 +617,7 @@ private struct FilterSheetView: View {
                             DatePicker("End", selection: $toDate, displayedComponents: .date)
                                 .onChange(of: toDate) { d in
                                     filter.toDay = EpochDay.from(date: d)
+                                    if useFromDate, fromDate > d { fromDate = d }
                                 }
                         }
                     }
@@ -647,5 +675,6 @@ private struct FilterSheetView: View {
             .clipShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

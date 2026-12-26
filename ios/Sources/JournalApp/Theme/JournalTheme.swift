@@ -236,6 +236,7 @@ extension EnvironmentValues {
 
 public struct JournalThemeModifier: ViewModifier {
     @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
     let settings: AppSettings
 
     private var effectiveDark: Bool {
@@ -256,7 +257,11 @@ public struct JournalThemeModifier: ViewModifier {
 
     public func body(content: Content) -> some View {
         let palette: JournalPalette = effectiveDark ? .dark : .light
-        let writing = WritingStyle(serif: settings.serif, scale: CGFloat(settings.textSize.scale))
+        // The size set in the app comes on top of the one set for the whole phone.
+        let system = UIFontMetrics(forTextStyle: .body).scaledValue(
+            for: 17, compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        ) / 17
+        let writing = WritingStyle(serif: settings.serif, scale: CGFloat(settings.textSize.scale) * min(max(system, 0.8), 2))
         content
             .environment(\.journalPalette, palette)
             .environment(\.writingStyle, writing)

@@ -17,13 +17,10 @@ public struct JournalApp: App {
                 .environmentObject(appState.lockManager)
                 .environmentObject(appState.backupService)
                 .journalTheme(appState.settings)
-                .onChange(of: scenePhase) { phase in
-                    appState.lockManager.handleScenePhaseChange(
-                        isActive: phase == .active,
-                        isBackground: phase == .background,
-                        settings: appState.settings
-                    )
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
+                    appState.repository.flush()
                 }
         }
+        .onChange(of: scenePhase) { appState.phaseChanged($0) }
     }
 }

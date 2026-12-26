@@ -19,15 +19,18 @@ public struct HeatmapChartView: View {
         let typical = JournalAnalytics.typicalWords(wordsPerDay)
         let startDay = JournalAnalytics.heatmapStart(today: today, weeks: weeks, weekStartIso: weekStartIso)
         let totalHeight = 7 * cell + 6 * gap
-        let totalWidth = CGFloat(weeks) * cell + CGFloat(max(weeks - 1, 0)) * gap
+        // One picture of ten years would be wider than the graphics chip can draw.
+        let parts = Array(stride(from: 0, to: weeks, by: 26))
 
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
+                HStack(spacing: gap) {
+                  ForEach(parts, id: \.self) { first in
+                    let count = min(26, weeks - first)
                     Canvas { ctx, _ in
-                        for w in 0..<weeks {
+                        for w in 0..<count {
                             for d in 0..<7 {
-                                let day = startDay + Int64(w * 7 + d)
+                                let day = startDay + Int64((first + w) * 7 + d)
                                 if day > today { continue }
                                 let words = wordsPerDay[day] ?? 0
                                 let level = JournalAnalytics.heatLevel(words: words, typical: typical)
@@ -39,10 +42,13 @@ public struct HeatmapChartView: View {
                             }
                         }
                     }
-                    .frame(width: totalWidth, height: totalHeight)
+                    .frame(width: CGFloat(count) * (cell + gap) - gap, height: totalHeight)
+                  }
                     Color.clear.frame(width: 1, height: 1).id("heatmap-end")
                 }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Calendar of the days you wrote on")
             .onAppear {
                 proxy.scrollTo("heatmap-end", anchor: .trailing)
             }
@@ -123,6 +129,8 @@ public struct MoodLineChartView: View {
             }
         }
         .frame(height: 120)
+        .accessibilityElement()
+        .accessibilityLabel("Line of your mood over time")
     }
 }
 
@@ -164,6 +172,8 @@ public struct HBarView: View {
                 .frame(width: 44, alignment: .trailing)
         }
         .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -199,6 +209,7 @@ public struct ColumnBarsView: View {
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity)
+                .accessibilityElement(children: .combine)
             }
         }
     }

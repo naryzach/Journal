@@ -3,6 +3,29 @@ import SwiftUI
 import JournalKit
 #endif
 
+// MARK: - Asking first
+
+/// Something that can't be taken back.
+struct Question {
+    let title: String
+    let message: String
+    let button: String
+    let action: () -> Void
+}
+
+extension View {
+    func asks(_ question: Binding<Question?>) -> some View {
+        alert(
+            question.wrappedValue?.title ?? "",
+            isPresented: Binding(get: { question.wrappedValue != nil }, set: { if !$0 { question.wrappedValue = nil } }),
+            presenting: question.wrappedValue
+        ) { asked in
+            Button(asked.button, role: .destructive, action: asked.action)
+            Button("Cancel", role: .cancel) {}
+        } message: { Text($0.message) }
+    }
+}
+
 // MARK: - 1. Journals CRUD
 
 public struct JournalsSettingsView: View {
@@ -11,11 +34,14 @@ public struct JournalsSettingsView: View {
 
     @State private var editingNotebook: JournalNotebook? = nil
     @State private var showingNew = false
+    @State private var question: Question? = nil
 
     public var body: some View {
+        let counts = appState.once("entries per journal") { Dictionary(grouping: appState.activeEntries, by: \.journalId).mapValues(\.count) }
         List {
+          Section {
             ForEach(appState.notebooks) { nb in
-                let count = appState.activeEntries.filter { $0.journalId == nb.id }.count
+                let count = counts[nb.id] ?? 0
                 HStack(spacing: 12) {
                     ColorDot(color: Color(argb: nb.color), size: 14)
                     VStack(alignment: .leading, spacing: 2) {
@@ -28,26 +54,30 @@ public struct JournalsSettingsView: View {
                     }
                     Spacer()
                     Button("Edit") { editingNotebook = nb }
-                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.borderless)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .accessibilityLabel("Edit \(nb.name)")
                 }
                 .swipeActions {
                     if appState.notebooks.count > 1 {
-                        Button(role: .destructive) {
-                            appState.deleteNotebook(id: nb.id)
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
+                        Button { askToDelete(nb) } label: { Label("Delete", systemImage: "trash") }
+                            .tint(palette.error)
                     }
                 }
             }
             .listRowBackground(palette.surfaceContainer)
+          } footer: {
+              if appState.notebooks.count > 1 { Text("Swipe a journal to the left to delete it.") }
+          }
         }
+        .asks($question)
         .scrollContentBackground(.hidden)
         .background(palette.background.ignoresSafeArea())
         .navigationTitle("Journals")
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button { showingNew = true } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("New journal")
             }
         }
         .sheet(isPresented: $showingNew) {
@@ -64,6 +94,19 @@ public struct JournalsSettingsView: View {
             }
             .journalTheme(appState.settings)
         }
+    }
+}
+
+extension JournalsSettingsView {
+    private func askToDelete(_ nb: JournalNotebook) {
+        // Those in the trash move, too.
+        let count = appState.repository.entries.filter { $0.journalId == nb.id }.count
+        let heir = appState.notebooks.first { $0.id != nb.id }?.name ?? ""
+        question = Question(
+            title: "Delete \(nb.name)?",
+            message: count == 0 ? "There are no entries in it." : "Its entries are kept. They move to \(heir).",
+            button: "Delete"
+        ) { appState.deleteNotebook(id: nb.id) }
     }
 }
 
@@ -86,28 +129,39 @@ private struct NotebookEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Name") {
-                    TextField("Journal name", text: $name)
-                }
-                Section("Color") {
-                    HStack(spacing: 12) {
-                        ForEach(JournalPalettes.journalColors, id: \.self) { c in
-                            let sel = color == c
-                            Button { color = c } label: {
-                                ZStack {
-                                    Circle().fill(Color(argb: c)).frame(width: 30, height: 30)
-                                    if sel {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 12, weight: .bold))
-                                            .foregroundStyle(.white)
+                Group {
+                    Section("Name") {
+                        TextField("Journal name", text: $name)
+                            .accessibilityLabel("Journal name")
+                    }
+                    Section("Color") {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], spacing: 4) {
+                            ForEach(Array(JournalPalettes.journalColors.enumerated()), id: \.element) { index, c in
+                                let sel = color == c
+                                Button { color = c } label: {
+                                    ZStack {
+                                        Circle().fill(Color(argb: c)).frame(width: 30, height: 30)
+                                        if sel {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 12, weight: .bold))
+                                                .foregroundStyle(.white)
+                                                .accessibilityHidden(true)
+                                        }
                                     }
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Color \(index + 1)")
+                                .accessibilityAddTraits(sel ? .isSelected : [])
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
+                .listRowBackground(palette.surfaceContainer)
             }
+            .scrollContentBackground(.hidden)
+            .background(palette.background.ignoresSafeArea())
             .navigationTitle(notebook == nil ? "New journal" : "Edit journal")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -124,7 +178,7 @@ private struct NotebookEditorSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -135,7 +189,7 @@ public struct PeopleSettingsView: View {
     @Environment(\.journalPalette) private var palette
     @State private var renamingPerson: String? = nil
     @State private var renameText: String = ""
-    @State private var filteredTarget: FilteredListTarget? = nil
+    @State private var question: Question? = nil
 
     public var body: some View {
         List {
@@ -143,27 +197,24 @@ public struct PeopleSettingsView: View {
                 EmptyStateView(icon: "person.2", title: "No people yet", message: "Tag people you spent time with in the editor.")
                     .listRowBackground(Color.clear)
             } else {
+              Section {
                 ForEach(appState.peopleCounts, id: \.person) { item in
-                    HStack {
-                        Button {
-                            filteredTarget = .person(item.person)
-                        } label: {
-                            HStack {
-                                PersonChip(person: item.person)
-                                Spacer()
-                                Text(JournalFmt.count(item.count, "entry"))
-                                    .font(.caption)
-                                    .foregroundStyle(palette.onSurfaceVariant)
-                            }
-                        }
-                        .buttonStyle(.plain)
+                    NavigationLink {
+                        FilteredEntriesListView(target: .person(item.person))
+                    } label: {
+                        CountedRow(count: item.count) { PersonChip(person: item.person) }
                     }
                     .swipeActions {
-                        Button(role: .destructive) {
-                            appState.deletePerson(item.person)
+                        Button {
+                            question = Question(
+                                title: "Remove \(item.person)?",
+                                message: "The name is taken off \(JournalFmt.count(item.count, "entry")). The entries themselves stay.",
+                                button: "Remove"
+                            ) { appState.deletePerson(item.person) }
                         } label: {
                             Label("Remove", systemImage: "trash")
                         }
+                        .tint(palette.error)
                         Button {
                             renamingPerson = item.person
                             renameText = item.person
@@ -174,6 +225,9 @@ public struct PeopleSettingsView: View {
                     }
                 }
                 .listRowBackground(palette.surfaceContainer)
+              } footer: {
+                  Text("Swipe a name to the left to rename or remove it.")
+              }
             }
         }
         .scrollContentBackground(.hidden)
@@ -181,6 +235,7 @@ public struct PeopleSettingsView: View {
         .navigationTitle("People")
         .alert("Rename or merge person", isPresented: Binding(get: { renamingPerson != nil }, set: { if !$0 { renamingPerson = nil } })) {
             TextField("Name", text: $renameText)
+                .autocorrectionDisabled()
             Button("Save") {
                 if let old = renamingPerson { appState.renamePerson(from: old, to: renameText) }
                 renamingPerson = nil
@@ -189,12 +244,22 @@ public struct PeopleSettingsView: View {
         } message: {
             Text("Using an existing name merges both together.")
         }
-        .sheet(item: $filteredTarget) { target in
-            NavigationStack {
-                FilteredEntriesListView(target: target)
-                    .environmentObject(appState)
-                    .journalTheme(appState.settings)
-            }
+        .asks($question)
+    }
+}
+
+private struct CountedRow<Name: View>: View {
+    @Environment(\.journalPalette) private var palette
+    let count: Int
+    @ViewBuilder let name: Name
+
+    var body: some View {
+        HStack {
+            name
+            Spacer()
+            Text(JournalFmt.count(count, "entry"))
+                .font(.caption)
+                .foregroundStyle(palette.onSurfaceVariant)
         }
     }
 }
@@ -206,7 +271,7 @@ public struct TagsSettingsView: View {
     @Environment(\.journalPalette) private var palette
     @State private var renamingTag: String? = nil
     @State private var renameText: String = ""
-    @State private var filteredTarget: FilteredListTarget? = nil
+    @State private var question: Question? = nil
 
     public var body: some View {
         List {
@@ -214,25 +279,24 @@ public struct TagsSettingsView: View {
                 EmptyStateView(icon: "tag", title: "No tags yet", message: "Add #tags in the editor to group entries by topic.")
                     .listRowBackground(Color.clear)
             } else {
+              Section {
                 ForEach(appState.tagCounts, id: \.tag) { item in
-                    Button {
-                        filteredTarget = .tag(item.tag)
+                    NavigationLink {
+                        FilteredEntriesListView(target: .tag(item.tag))
                     } label: {
-                        HStack {
-                            TagChip(tag: item.tag)
-                            Spacer()
-                            Text(JournalFmt.count(item.count, "entry"))
-                                .font(.caption)
-                                .foregroundStyle(palette.onSurfaceVariant)
-                        }
+                        CountedRow(count: item.count) { TagChip(tag: item.tag) }
                     }
-                    .buttonStyle(.plain)
                     .swipeActions {
-                        Button(role: .destructive) {
-                            appState.deleteTag(item.tag)
+                        Button {
+                            question = Question(
+                                title: "Remove #\(item.tag)?",
+                                message: "The tag is taken off \(JournalFmt.count(item.count, "entry")). The entries themselves stay.",
+                                button: "Remove"
+                            ) { appState.deleteTag(item.tag) }
                         } label: {
                             Label("Remove", systemImage: "trash")
                         }
+                        .tint(palette.error)
                         Button {
                             renamingTag = item.tag
                             renameText = item.tag
@@ -243,6 +307,9 @@ public struct TagsSettingsView: View {
                     }
                 }
                 .listRowBackground(palette.surfaceContainer)
+              } footer: {
+                  Text("Swipe a tag to the left to rename or remove it.")
+              }
             }
         }
         .scrollContentBackground(.hidden)
@@ -250,6 +317,8 @@ public struct TagsSettingsView: View {
         .navigationTitle("Tags")
         .alert("Rename or merge tag", isPresented: Binding(get: { renamingTag != nil }, set: { if !$0 { renamingTag = nil } })) {
             TextField("Tag name", text: $renameText)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
             Button("Save") {
                 if let old = renamingTag { appState.renameTag(from: old, to: renameText) }
                 renamingTag = nil
@@ -258,13 +327,7 @@ public struct TagsSettingsView: View {
         } message: {
             Text("Using an existing tag merges both together.")
         }
-        .sheet(item: $filteredTarget) { target in
-            NavigationStack {
-                FilteredEntriesListView(target: target)
-                    .environmentObject(appState)
-                    .journalTheme(appState.settings)
-            }
-        }
+        .asks($question)
     }
 }
 
@@ -276,11 +339,12 @@ public struct TemplatesSettingsView: View {
 
     @State private var showingNew = false
     @State private var editingTemplate: JournalTemplate? = nil
+    @State private var question: Question? = nil
 
     public var body: some View {
         List {
             if !appState.customTemplates.isEmpty {
-                Section("Your templates") {
+                Section {
                     ForEach(appState.customTemplates) { t in
                         Button {
                             editingTemplate = t
@@ -289,13 +353,20 @@ public struct TemplatesSettingsView: View {
                         }
                         .buttonStyle(.plain)
                         .swipeActions {
-                            Button(role: .destructive) {
-                                appState.deleteTemplate(id: t.id)
+                            Button {
+                                question = Question(title: "Delete \(t.name)?", message: "Entries that were made with it stay as they are.", button: "Delete") {
+                                    appState.deleteTemplate(id: t.id)
+                                }
                             } label: {
                                 Label("Delete", systemImage: "trash")
                             }
+                            .tint(palette.error)
                         }
                     }
+                } header: {
+                    Text("Your templates")
+                } footer: {
+                    Text("Tap one to change it, swipe it to the left to delete it.")
                 }
                 .listRowBackground(palette.surfaceContainer)
             }
@@ -312,7 +383,7 @@ public struct TemplatesSettingsView: View {
             } header: {
                 Text("Built-in templates")
             } footer: {
-                Text("Templates support {date}, {weekday}, {time}, and {year}.")
+                Text("Tap one to start an entry with it. In your own templates, {date}, {weekday}, {time} and {year} are filled in for you.")
             }
             .listRowBackground(palette.surfaceContainer)
         }
@@ -322,8 +393,10 @@ public struct TemplatesSettingsView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button { showingNew = true } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("New template")
             }
         }
+        .asks($question)
         .sheet(isPresented: $showingNew) {
             TemplateEditorSheet(template: nil) { saved in
                 appState.saveTemplate(saved)
@@ -343,6 +416,7 @@ public struct TemplatesSettingsView: View {
     private func templateRow(_ t: JournalTemplate) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(t.name)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(palette.onSurface)
             Text(Md.preview(t.body, max: 90))
@@ -351,10 +425,12 @@ public struct TemplatesSettingsView: View {
                 .lineLimit(1)
         }
         .padding(.vertical, 2)
+        .contentShape(Rectangle())
     }
 }
 
 private struct TemplateEditorSheet: View {
+    @Environment(\.journalPalette) private var palette
     @Environment(\.dismiss) private var dismiss
     let template: JournalTemplate?
     let onSave: (JournalTemplate) -> Void
@@ -376,17 +452,26 @@ private struct TemplateEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Template") {
-                    TextField("Template name", text: $name)
-                    TextField("Default title (supports {date}, {weekday})", text: $title)
-                    TextField("Tags (comma separated)", text: $tagsText)
-                        .textInputAutocapitalization(.never)
+                Group {
+                    Section("Template") {
+                        TextField("Name", text: $name)
+                            .accessibilityLabel("Template name")
+                        TextField("Title of the entry, like {weekday}", text: $title)
+                            .accessibilityLabel("Title of the entry")
+                        TextField("Tags, separated by commas", text: $tagsText)
+                            .accessibilityLabel("Tags")
+                            .textInputAutocapitalization(.never)
+                    }
+                    Section("Text (Markdown)") {
+                        TextEditor(text: $bodyText)
+                            .accessibilityLabel("Text")
+                            .frame(minHeight: 160)
+                    }
                 }
-                Section("Body (Markdown)") {
-                    TextEditor(text: $bodyText)
-                        .frame(minHeight: 160)
-                }
+                .listRowBackground(palette.surfaceContainer)
             }
+            .scrollContentBackground(.hidden)
+            .background(palette.background.ignoresSafeArea())
             .navigationTitle(template == nil ? "New template" : "Edit template")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -417,50 +502,73 @@ private struct TemplateEditorSheet: View {
 public struct RemindersSettingsView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.journalPalette) private var palette
-    @State private var reminderDate = Date()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var permission = ReminderManager.Permission.unknown
 
-    private let dayLetters = ["M", "T", "W", "T", "F", "S", "S"]
+    private var time: Binding<Date> {
+        Binding {
+            Calendar.current.date(from: DateComponents(hour: appState.settings.reminderHour, minute: appState.settings.reminderMinute)) ?? Date()
+        } set: { date in
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+            appState.updateSettings {
+                $0.reminderHour = parts.hour ?? 20
+                $0.reminderMinute = parts.minute ?? 0
+            }
+        }
+    }
+
+    private func setting(_ path: WritableKeyPath<AppSettings, Bool>) -> Binding<Bool> {
+        Binding(get: { appState.settings[keyPath: path] }, set: { on in appState.updateSettings { $0[keyPath: path] = on } })
+    }
 
     public var body: some View {
+        let withReminders = appState.activeHabits.filter { $0.reminderTime != nil }
         List {
+            if permission == .denied, appState.settings.reminderEnabled || !withReminders.isEmpty {
+                Section {
+                    Text("Notifications are switched off for Journal, so no reminder can appear.")
+                        .foregroundStyle(palette.error)
+                    Button("Open Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                }
+                .listRowBackground(palette.surfaceContainer)
+            }
+
             Section {
-                Toggle("Daily writing reminder", isOn: Binding(
-                    get: { appState.settings.reminderEnabled },
-                    set: { on in appState.updateSettings { $0.reminderEnabled = on } }
-                ))
-                .tint(palette.primary)
+                Toggle("Daily writing reminder", isOn: setting(\.reminderEnabled))
+                    .tint(palette.primary)
 
                 if appState.settings.reminderEnabled {
-                    DatePicker("Time", selection: $reminderDate, displayedComponents: .hourAndMinute)
-                        .onChange(of: reminderDate) { d in
-                            let comps = Calendar.current.dateComponents([.hour, .minute], from: d)
-                            appState.updateSettings {
-                                $0.reminderHour = comps.hour ?? 20
-                                $0.reminderMinute = comps.minute ?? 0
-                            }
-                        }
+                    DatePicker("Time", selection: time, displayedComponents: .hourAndMinute)
 
-                    HStack {
-                        ForEach(0..<7, id: \.self) { idx in
-                            let bit = 1 << idx
+                    HStack(spacing: 0) {
+                        ForEach(Weekday.week(from: appState.settings.effectiveWeekStartIso)) { weekday in
+                            let bit = 1 << (weekday.iso - 1)
                             let on = (appState.settings.reminderDays & bit) != 0
                             Button {
                                 appState.updateSettings { s in
-                                    if on && s.reminderDays.nonzeroBitCount > 1 { s.reminderDays &= ~bit }
-                                    else { s.reminderDays |= bit }
+                                    // The last day stays: no day at all is what the switch above is for.
+                                    if !on { s.reminderDays |= bit } else if s.reminderDays.nonzeroBitCount > 1 { s.reminderDays &= ~bit }
                                 }
                             } label: {
-                                Text(dayLetters[idx])
+                                Text(weekday.letter)
                                     .font(.caption.weight(.bold))
                                     .frame(width: 34, height: 34)
                                     .background(on ? palette.primary : palette.surfaceContainerHigh)
                                     .foregroundStyle(on ? palette.onPrimary : palette.onSurface)
                                     .clipShape(Circle())
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            if idx < 6 { Spacer() }
+                            .accessibilityLabel(weekday.name)
+                            .accessibilityAddTraits(on ? .isSelected : [])
                         }
                     }
+
+                    Toggle("Skip it if I've already written today", isOn: setting(\.reminderSkipIfWritten))
+                        .tint(palette.primary)
                 }
             } header: {
                 Text("Writing reminder")
@@ -470,9 +578,8 @@ public struct RemindersSettingsView: View {
             .listRowBackground(palette.surfaceContainer)
 
             Section("Habit reminders") {
-                let withReminders = appState.activeHabits.filter { $0.reminderTime != nil }
                 if withReminders.isEmpty {
-                    Text("No habit reminders set. Edit a habit to add a daily reminder time.")
+                    Text("None yet. A habit gets its reminder when you edit it.")
                         .font(.caption)
                         .foregroundStyle(palette.onSurfaceVariant)
                 } else {
@@ -481,8 +588,8 @@ public struct RemindersSettingsView: View {
                             Text("\(h.icon) \(h.name)")
                                 .foregroundStyle(palette.onSurface)
                             Spacer()
-                            Text(h.reminderTime ?? "")
-                                .font(.caption.monospacedDigit())
+                            Text(JournalFmt.clock(h.reminderTime ?? ""))
+                                .font(.subheadline.monospacedDigit())
                                 .foregroundStyle(palette.primary)
                         }
                     }
@@ -493,11 +600,11 @@ public struct RemindersSettingsView: View {
         .scrollContentBackground(.hidden)
         .background(palette.background.ignoresSafeArea())
         .navigationTitle("Reminders")
-        .onAppear {
-            var comps = DateComponents()
-            comps.hour = appState.settings.reminderHour
-            comps.minute = appState.settings.reminderMinute
-            reminderDate = Calendar.current.date(from: comps) ?? Date()
+        .task(id: scenePhase) { permission = await ReminderManager.permission() }
+        .task(id: appState.settings.reminderEnabled) {
+            // The answer to the question iOS asks when the first reminder is switched on.
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            permission = await ReminderManager.permission()
         }
     }
 }
@@ -509,38 +616,41 @@ public struct SecuritySettingsView: View {
     @EnvironmentObject var lockManager: AppLockManager
     @Environment(\.journalPalette) private var palette
 
-    @State private var showingPinSetup = false
-    @State private var newPin = ""
-    @State private var confirmPin = ""
-    @State private var pinSetupError: String? = nil
+    @State private var pinSheet: PinSheet.Kind? = nil
+    @State private var problem: String? = nil
 
     public var body: some View {
         List {
-            Section("Lock mode") {
+            Section {
                 ForEach(LockMode.allCases, id: \.self) { mode in
-                    Button {
-                        if mode == .pin && !lockManager.hasPinConfigured {
-                            showingPinSetup = true
-                        } else {
-                            appState.updateSettings { $0.lockMode = mode }
-                        }
-                    } label: {
+                    Button { choose(mode) } label: {
                         HStack {
                             Text(mode.label).foregroundStyle(palette.onSurface)
                             Spacer()
                             if appState.settings.lockMode == mode {
-                                Image(systemName: "checkmark").foregroundStyle(palette.primary)
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(palette.primary)
+                                    .accessibilityHidden(true)
                             }
                         }
+                        .contentShape(Rectangle())
                     }
+                    .accessibilityAddTraits(appState.settings.lockMode == mode ? .isSelected : [])
+                }
+                if let problem { Text(problem).font(.subheadline).foregroundStyle(palette.error) }
+            } header: {
+                Text("Lock mode")
+            } footer: {
+                if appState.settings.lockMode == .pin {
+                    Text("A forgotten PIN can't be reset. The way back in is to install Journal again and to restore a backup.")
                 }
             }
             .listRowBackground(palette.surfaceContainer)
 
             if appState.settings.lockMode == .pin {
                 Section("Journal PIN") {
-                    Button(lockManager.hasPinConfigured ? "Change PIN" : "Set PIN") {
-                        showingPinSetup = true
+                    Button(lockManager.hasPin ? "Change PIN" : "Set PIN") {
+                        pinSheet = PinSheet.Kind(needsCurrent: lockManager.hasPin, target: .pin)
                     }
                     if lockManager.canUseBiometrics {
                         Toggle("Also allow \(lockManager.biometricLabel)", isOn: Binding(
@@ -554,8 +664,8 @@ public struct SecuritySettingsView: View {
             }
 
             if appState.settings.lockMode != .off {
-                Section("Auto-lock timeout") {
-                    Picker("Lock after leaving app", selection: Binding(
+                Section {
+                    Picker("Lock after leaving", selection: Binding(
                         get: { appState.settings.lockTimeout },
                         set: { t in appState.updateSettings { $0.lockTimeout = t } }
                     )) {
@@ -576,54 +686,134 @@ public struct SecuritySettingsView: View {
             } header: {
                 Text("Privacy")
             } footer: {
-                Text("Covers your journal with a privacy screen whenever the app moves to the background.")
+                Text("Covers your journal as soon as you leave the app.")
             }
             .listRowBackground(palette.surfaceContainer)
         }
         .scrollContentBackground(.hidden)
         .background(palette.background.ignoresSafeArea())
         .navigationTitle("App lock")
-        .sheet(isPresented: $showingPinSetup) {
-            NavigationStack {
-                Form {
-                    Section("Choose a 4–8 digit PIN") {
-                        SecureField("New PIN", text: $newPin)
-                            .keyboardType(.numberPad)
-                        SecureField("Confirm PIN", text: $confirmPin)
-                            .keyboardType(.numberPad)
-                        if let err = pinSetupError {
-                            Text(err).font(.caption).foregroundStyle(palette.error)
+        .sheet(item: $pinSheet) { kind in
+            PinSheet(kind: kind)
+                .environmentObject(appState)
+                .environmentObject(lockManager)
+                .journalTheme(appState.settings)
+        }
+    }
+
+    /// Whoever holds the unlocked phone for a moment must not be able to take the lock off.
+    private func choose(_ mode: LockMode) {
+        guard mode != appState.settings.lockMode else { return }
+        problem = nil
+        if mode == .device, !AppLockManager.phoneHasLock {
+            problem = "Your iPhone has no passcode yet. Set one in its Settings first."
+            return
+        }
+        let way = lockManager.way
+        if way == .pin || mode == .pin {
+            // Coming from the lock of the phone, that one has to be opened before a PIN can take its place.
+            Task {
+                if way == .device, await !confirmWithDevice() { return }
+                pinSheet = PinSheet.Kind(needsCurrent: way == .pin, target: mode)
+            }
+        } else {
+            Task { if await confirmWithDevice() { appState.updateSettings { $0.lockMode = mode } } }
+        }
+    }
+
+    private func confirmWithDevice() async -> Bool {
+        if await lockManager.authenticate("Change the lock of your journal") { return true }
+        problem = lockManager.message
+        return false
+    }
+}
+
+/// Asks for the PIN in use, for a new one, or for both.
+private struct PinSheet: View {
+    struct Kind: Identifiable {
+        let id = UUID()
+        let needsCurrent: Bool
+        let target: LockMode
+    }
+
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var lockManager: AppLockManager
+    @Environment(\.journalPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
+    let kind: Kind
+
+    @State private var current = ""
+    @State private var new = ""
+    @State private var again = ""
+    @State private var problem: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Group {
+                    if kind.needsCurrent {
+                        Section("Your PIN now") { field("Current PIN", $current) }
+                    }
+                    if kind.target == .pin {
+                        Section("New PIN, 4 to 8 digits") {
+                            field("New PIN", $new)
+                            field("New PIN again", $again)
                         }
+                    }
+                    if lockManager.waitSeconds > 0 {
+                        Text("Too many wrong tries. Go on in \(lockManager.waitSeconds) s.").foregroundStyle(palette.error)
+                    } else if let problem {
+                        Text(problem).foregroundStyle(palette.error)
                     }
                 }
-                .navigationTitle("Set Journal PIN")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Button("Cancel") {
-                            newPin = ""; confirmPin = ""; pinSetupError = nil; showingPinSetup = false
-                        }
-                    }
-                    ToolbarItem(placement: .navigationBarTrailing) {
-                        Button("Save") {
-                            guard newPin.count >= 4 && newPin.count <= 8 && newPin.allSatisfy(\.isNumber) else {
-                                pinSetupError = "Enter 4 to 8 digits."
-                                return
-                            }
-                            guard newPin == confirmPin else {
-                                pinSetupError = "PINs do not match."
-                                return
-                            }
-                            lockManager.setPin(newPin)
-                            appState.updateSettings { $0.lockMode = .pin }
-                            newPin = ""; confirmPin = ""; pinSetupError = nil
-                            showingPinSetup = false
-                        }
+                .listRowBackground(palette.surfaceContainer)
+            }
+            .scrollContentBackground(.hidden)
+            .background(palette.background.ignoresSafeArea())
+            .navigationTitle(kind.target == .pin ? "Journal PIN" : "Change the lock")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button(kind.target == .pin ? "Save" : "OK") { save() }
                         .fontWeight(.semibold)
-                    }
+                        .disabled(lockManager.isChecking || lockManager.waitSeconds > 0)
                 }
             }
-            .presentationDetents([.medium])
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func field(_ label: String, _ text: Binding<String>) -> some View {
+        SecureField(label, text: text)
+            .accessibilityLabel(label)
+            .keyboardType(.numberPad)
+    }
+
+    private func save() {
+        problem = nil
+        if kind.target == .pin {
+            guard (4...8).contains(new.count), new.allSatisfy({ ("0"..."9").contains($0) }) else {
+                problem = "The new PIN needs 4 to 8 digits."
+                return
+            }
+            guard new == again else {
+                problem = "The two new PINs are not the same."
+                return
+            }
+        }
+        Task {
+            if kind.needsCurrent, await !lockManager.check(pin: current) {
+                problem = lockManager.message
+                current = ""
+                return
+            }
+            if kind.target == .pin, await !lockManager.setPin(new) {
+                problem = "The PIN could not be stored in the keychain."
+                return
+            }
+            appState.updateSettings { $0.lockMode = kind.target }
+            dismiss()
         }
     }
 }
@@ -633,7 +823,7 @@ public struct SecuritySettingsView: View {
 public struct TrashView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.journalPalette) private var palette
-    @State private var confirmingEmpty = false
+    @State private var question: Question? = nil
 
     public var body: some View {
         List {
@@ -641,6 +831,7 @@ public struct TrashView: View {
                 EmptyStateView(icon: "trash", title: "Trash is empty", message: "Deleted entries stay here for 30 days before permanent removal.")
                     .listRowBackground(Color.clear)
             } else {
+              Section {
                 ForEach(appState.trashedEntries) { entry in
                     NavigationLink {
                         EntryDetailView(entryId: entry.id)
@@ -664,14 +855,20 @@ public struct TrashView: View {
                         .tint(palette.primary)
                     }
                     .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            appState.permanentlyDeleteEntries(ids: [entry.id])
+                        Button {
+                            question = Question(
+                                title: "Delete it for good?", message: "This entry, its photos and voice notes can't be brought back.", button: "Delete"
+                            ) { appState.permanentlyDeleteEntries(ids: [entry.id]) }
                         } label: {
                             Label("Delete", systemImage: "trash")
                         }
+                        .tint(palette.error)
                     }
                 }
                 .listRowBackground(palette.surfaceContainer)
+              } footer: {
+                  Text("Swipe an entry to the right to restore it, to the left to delete it for good. After 30 days they go by themselves.")
+              }
             }
         }
         .scrollContentBackground(.hidden)
@@ -681,18 +878,17 @@ public struct TrashView: View {
             if !appState.trashedEntries.isEmpty {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Empty", role: .destructive) {
-                        confirmingEmpty = true
+                        question = Question(
+                            title: "Empty the trash?",
+                            message: "\(JournalFmt.count(appState.trashedEntries.count, "entry")) with all photos and voice notes will be gone for good.",
+                            button: "Empty trash"
+                        ) { appState.emptyTrash() }
                     }
                     .foregroundStyle(palette.error)
                 }
             }
         }
-        .alert("Empty trash?", isPresented: $confirmingEmpty) {
-            Button("Empty trash", role: .destructive) { appState.emptyTrash() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("All trashed entries and their attachments will be deleted forever.")
-        }
+        .asks($question)
     }
 }
 
@@ -775,12 +971,17 @@ public struct AppearanceSettingsView: View {
                     set: { v in appState.updateSettings { $0.showPrompts = v } }
                 ))
                 .tint(palette.primary)
+            }
+            .listRowBackground(palette.surfaceContainer)
 
-                Toggle("Fetch weather when adding location", isOn: Binding(
+            Section {
+                Toggle("Add the weather with a location", isOn: Binding(
                     get: { appState.settings.weatherLookup },
                     set: { v in appState.updateSettings { $0.weatherLookup = v } }
                 ))
                 .tint(palette.primary)
+            } footer: {
+                Text("Asks open-meteo.com about the place, without anything from your journal.")
             }
             .listRowBackground(palette.surfaceContainer)
         }
@@ -797,8 +998,7 @@ public struct AboutSettingsView: View {
     @Environment(\.journalPalette) private var palette
 
     public var body: some View {
-        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.4"
-        let bundle = Bundle.main.bundleIdentifier ?? "com.ryangustafson.Journal"
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
 
         ScrollView {
             VStack(spacing: 16) {
@@ -806,7 +1006,7 @@ public struct AboutSettingsView: View {
                     .font(.system(size: 56))
                     .foregroundStyle(palette.primary)
                     .padding(.top, 24)
-                Text("Journal")
+                Text(verbatim: "Journal")
                     .font(.system(size: 28, weight: .bold, design: .serif))
                     .foregroundStyle(palette.onSurface)
                 Text("Version \(ver)")
@@ -831,11 +1031,6 @@ public struct AboutSettingsView: View {
                             Text("Habits").foregroundStyle(palette.onSurfaceVariant)
                             Spacer()
                             Text("\(appState.activeHabits.count)").fontWeight(.semibold)
-                        }
-                        HStack {
-                            Text("Bundle ID").foregroundStyle(palette.onSurfaceVariant)
-                            Spacer()
-                            Text(bundle).font(.caption).foregroundStyle(palette.onSurfaceVariant)
                         }
                     }
                     .padding(16)

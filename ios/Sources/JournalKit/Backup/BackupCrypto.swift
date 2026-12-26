@@ -39,46 +39,75 @@ public enum BackupCrypto {
     }
 
     public static func encrypt(_ plaintext: Data, passphrase: String, iterations: UInt32 = defaultIterations) throws -> Data {
+        var out = Data(capacity: plaintext.count + 1024)
+        try encrypt(plaintext, passphrase: passphrase, iterations: iterations) { out.append($0) }
+        return out
+    }
+
+    /// Encrypts a file without taking all of it into memory.
+    public static func encrypt(_ file: URL, to target: URL, passphrase: String, iterations: UInt32 = defaultIterations) throws {
+        let plaintext = try Data(contentsOf: file, options: .mappedIfSafe)
+        try write(to: target) { sink in
+            try encrypt(plaintext, passphrase: passphrase, iterations: iterations, sink: sink)
+        }
+    }
+
+    public static func decrypt(_ ciphertext: Data, passphrase: String) throws -> Data {
+        var out = Data(capacity: ciphertext.count)
+        try decrypt(ciphertext, passphrase: passphrase) { out.append($0) }
+        return out
+    }
+
+    /// Decrypts a file without taking all of it into memory.
+    public static func decrypt(_ file: URL, to target: URL, passphrase: String) throws {
+        let ciphertext = try Data(contentsOf: file, options: .mappedIfSafe)
+        try write(to: target) { sink in try decrypt(ciphertext, passphrase: passphrase, sink: sink) }
+    }
+
+    private static func write(to file: URL, _ body: ((Data) throws -> Void) throws -> Void) throws {
+        try Data().write(to: file)
+        let output = try FileHandle(forWritingTo: file)
+        do {
+            try body { try output.write(contentsOf: $0) }
+            try output.close()
+        } catch {
+            try? output.close()
+            try? FileManager.default.removeItem(at: file)
+            throw error
+        }
+    }
+
+    private static func encrypt(_ plaintext: Data, passphrase: String, iterations: UInt32, sink: (Data) throws -> Void) throws {
         guard !passphrase.isEmpty else { throw BackupCryptoError.emptyPassphrase }
         let salt = randomBytes(saltLen)
         let prefix = randomBytes(prefixLen)
 
         var header = Data(capacity: headerSize)
         header.append(magic)
-        var iterBE = iterations.bigEndian
-        header.append(Data(bytes: &iterBE, count: 4))
+        header.append(bigEndian(iterations))
         header.append(salt)
         header.append(prefix)
 
         let key = try deriveKey(passphrase: passphrase, salt: salt, iterations: iterations)
-        var out = Data(capacity: header.count + plaintext.count + 64)
-        out.append(header)
+        try sink(header)
 
-        if plaintext.isEmpty {
-            let nonce = try makeNonce(prefix: prefix, counter: 0, last: true)
-            let sealed = try AES.GCM.seal(Data(), using: key, nonce: nonce, authenticating: header)
-            out.append(sealed.ciphertext)
-            out.append(sealed.tag)
-            return out
-        }
-
-        var offset = 0
+        // An empty backup still has one (empty) chunk, which proves the passphrase.
+        var offset = plaintext.startIndex
         var counter: UInt32 = 0
-        while offset < plaintext.count {
-            let end = min(offset + chunkLen, plaintext.count)
-            let chunk = plaintext[offset..<end]
-            let isLast = end == plaintext.count
-            let nonce = try makeNonce(prefix: prefix, counter: counter, last: isLast)
-            let sealed = try AES.GCM.seal(chunk, using: key, nonce: nonce, authenticating: header)
-            out.append(sealed.ciphertext)
-            out.append(sealed.tag)
+        repeat {
+            try Task.checkCancellation()
+            let end = min(offset + chunkLen, plaintext.endIndex)
+            try autoreleasepool {
+                let nonce = try makeNonce(prefix: prefix, counter: counter, last: end == plaintext.endIndex)
+                let sealed = try AES.GCM.seal(plaintext[offset..<end], using: key, nonce: nonce, authenticating: header)
+                try sink(sealed.ciphertext + sealed.tag)
+            }
             offset = end
             counter &+= 1
-        }
-        return out
+        } while offset < plaintext.endIndex
     }
 
-    public static func decrypt(_ ciphertext: Data, passphrase: String) throws -> Data {
+    private static func decrypt(_ ciphertext: Data, passphrase: String, sink: (Data) throws -> Void) throws {
         guard ciphertext.count >= headerSize else {
             throw BackupCryptoError.corruptBackup("This file is too short to be a backup.")
         }
@@ -87,10 +116,7 @@ public enum BackupCrypto {
             throw BackupCryptoError.corruptBackup("This isn't an encrypted Journal backup.")
         }
 
-        let iterSlice = header[8..<12]
-        let iterations: UInt32 = iterSlice.withUnsafeBytes { raw in
-            UInt32(bigEndian: raw.load(as: UInt32.self))
-        }
+        let iterations = header[8..<12].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
         guard (1_000...5_000_000).contains(iterations) else {
             throw BackupCryptoError.corruptBackup("This backup's header is damaged.")
         }
@@ -98,49 +124,43 @@ public enum BackupCrypto {
         let prefix = Data(header[(12 + saltLen)..<headerSize])
         let key = try deriveKey(passphrase: passphrase, salt: salt, iterations: iterations)
 
-        let payload = ciphertext[headerSize...]
-        guard payload.count >= tagLen else {
-            throw BackupCryptoError.corruptBackup("This backup is truncated.")
-        }
-
-        var out = Data(capacity: payload.count)
-        let encChunkLen = chunkLen + tagLen
+        let payload = ciphertext.dropFirst(headerSize)
         var offset = payload.startIndex
         var counter: UInt32 = 0
-        while offset < payload.endIndex {
-            let remaining = payload.distance(from: offset, to: payload.endIndex)
-            guard remaining >= tagLen else {
-                throw BackupCryptoError.corruptBackup("This backup is truncated.")
+        repeat {
+            try Task.checkCancellation()
+            guard payload.endIndex - offset >= tagLen else {
+                throw BackupCryptoError.corruptBackup("This backup is incomplete.")
             }
-            let take = min(encChunkLen, remaining)
-            let nextOffset = payload.index(offset, offsetBy: take)
-            let isLast = nextOffset == payload.endIndex
-            let ctEnd = payload.index(nextOffset, offsetBy: -tagLen)
-            let ct = payload[offset..<ctEnd]
-            let tag = payload[ctEnd..<nextOffset]
-
-            let nonce = try makeNonce(prefix: prefix, counter: counter, last: isLast)
-            do {
-                let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: ct, tag: tag)
-                let plain = try AES.GCM.open(box, using: key, authenticating: header)
-                out.append(plain)
-            } catch {
-                if counter == 0 {
-                    throw BackupCryptoError.wrongPassphrase
+            let next = min(offset + chunkLen + tagLen, payload.endIndex)
+            try autoreleasepool {
+                let nonce = try makeNonce(prefix: prefix, counter: counter, last: next == payload.endIndex)
+                let plain: Data
+                do {
+                    let box = try AES.GCM.SealedBox(
+                        nonce: nonce, ciphertext: payload[offset..<(next - tagLen)], tag: payload[(next - tagLen)..<next]
+                    )
+                    plain = try AES.GCM.open(box, using: key, authenticating: header)
+                } catch {
+                    throw counter == 0
+                        ? BackupCryptoError.wrongPassphrase
+                        : BackupCryptoError.corruptBackup("This backup is damaged or incomplete.")
                 }
-                throw BackupCryptoError.corruptBackup("This backup is damaged or incomplete (chunk \(counter) failed its check).")
+                try sink(plain)
             }
-            offset = nextOffset
+            offset = next
             counter &+= 1
-        }
-        return out
+        } while offset < payload.endIndex
+    }
+
+    private static func bigEndian(_ value: UInt32) -> Data {
+        Swift.withUnsafeBytes(of: value.bigEndian) { Data($0) }
     }
 
     private static func makeNonce(prefix: Data, counter: UInt32, last: Bool) throws -> AES.GCM.Nonce {
         var raw = Data(capacity: 12)
         raw.append(prefix)
-        var counterBE = counter.bigEndian
-        raw.append(Data(bytes: &counterBE, count: 4))
+        raw.append(bigEndian(counter))
         raw.append(last ? 1 : 0)
         return try AES.GCM.Nonce(data: raw)
     }

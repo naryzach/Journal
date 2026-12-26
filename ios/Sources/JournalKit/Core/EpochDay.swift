@@ -9,6 +9,14 @@ public enum EpochDay {
         return cal
     }()
 
+    /// Days from about 4700 BC to 9999 AD. Anything else comes from a damaged file, and calculating with it could overflow.
+    public static func isSane(_ epochDay: Int64) -> Bool { (-2_440_000...2_932_896).contains(epochDay) }
+
+    /// The nearest time that lies on such a day.
+    public static func sane(millis: Int64) -> Int64 {
+        min(max(millis, -2_440_000 * 86_400_000), 2_932_896 * 86_400_000)
+    }
+
     public static func calendar(for zoneId: String? = nil) -> Calendar {
         var cal = Calendar(identifier: .gregorian)
         if let id = zoneId, let tz = TimeZone(identifier: id) {
@@ -81,6 +89,9 @@ public enum EpochDay {
     }
 
     /// Today's epoch day in the user's local timezone.
+    /// Noon of that day, here.
+    public static func millis(_ epochDay: Int64) -> Int64 { Int64(date(for: epochDay).timeIntervalSince1970 * 1000) }
+
     public static func today(timeZone: TimeZone = .current) -> Int64 {
         from(date: Date(), timeZone: timeZone)
     }
@@ -166,20 +177,53 @@ public enum EpochDay {
 
 /// Shared display formatters matching Android `Fmt`.
 public enum JournalFmt {
+    /// Making a formatter takes far longer than using one, and lists use several for each row.
+    private static let formatters = Formatters()
+
+    private final class Formatters: @unchecked Sendable {
+        private let lock = NSLock()
+        private var known: [String: DateFormatter] = [:]
+
+        func text(_ date: Date, _ key: String, zone: TimeZone, _ setUp: (DateFormatter) -> Void) -> String {
+            lock.lock()
+            defer { lock.unlock() }
+            let locale = Locale.current
+            let id = "\(key)|\(zone.identifier)|\(locale.identifier)"
+            if let formatter = known[id] { return formatter.string(from: date) }
+            let formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.timeZone = zone
+            setUp(formatter)
+            if known.count > 60 { known.removeAll() }
+            known[id] = formatter
+            return formatter.string(from: date)
+        }
+
+        /// The user may have switched between 12 and 24 hours, which the name of the language doesn't show.
+        func forget() {
+            lock.lock()
+            known.removeAll()
+            lock.unlock()
+        }
+    }
+
+    /// To be called when the language or the clock setting of the phone has changed.
+    public static func localeChanged() { formatters.forget() }
+
+    private static func text(millis: Int64, zoneId: String?, _ key: String, _ setUp: (DateFormatter) -> Void) -> String {
+        formatters.text(Date(timeIntervalSince1970: Double(millis) / 1000.0), key, zone: EpochDay.timeZone(for: zoneId), setUp)
+    }
+
+    private static func text(day: Int64, _ key: String, _ setUp: (DateFormatter) -> Void) -> String {
+        formatters.text(EpochDay.date(for: day), key, zone: .current, setUp)
+    }
+
     public static func date(_ millis: Int64, zoneId: String? = nil) -> String {
-        let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .none
-        f.timeZone = EpochDay.timeZone(for: zoneId)
-        return f.string(from: Date(timeIntervalSince1970: Double(millis) / 1000.0))
+        text(millis: millis, zoneId: zoneId, "date") { $0.dateStyle = .medium; $0.timeStyle = .none }
     }
 
     public static func time(_ millis: Int64, zoneId: String? = nil) -> String {
-        let f = DateFormatter()
-        f.dateStyle = .none
-        f.timeStyle = .short
-        f.timeZone = EpochDay.timeZone(for: zoneId)
-        return f.string(from: Date(timeIntervalSince1970: Double(millis) / 1000.0))
+        text(millis: millis, zoneId: zoneId, "time") { $0.dateStyle = .none; $0.timeStyle = .short }
     }
 
     public static func dateTime(_ millis: Int64, zoneId: String? = nil) -> String {
@@ -187,16 +231,11 @@ public enum JournalFmt {
     }
 
     public static func fullDate(epochDay: Int64) -> String {
-        let f = DateFormatter()
-        f.dateStyle = .full
-        f.timeStyle = .none
-        return f.string(from: EpochDay.date(for: epochDay))
+        text(day: epochDay, "full") { $0.dateStyle = .full; $0.timeStyle = .none }
     }
 
     public static func monthYear(year: Int, month: Int) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "MMMM yyyy"
-        return f.string(from: EpochDay.date(for: EpochDay.from(year: year, month: month, day: 1)))
+        text(day: EpochDay.from(year: year, month: month, day: 1), "month") { $0.setLocalizedDateFormatFromTemplate("MMMM yyyy") }
     }
 
     public static func monthYear(epochDay: Int64) -> String {
@@ -205,43 +244,51 @@ public enum JournalFmt {
     }
 
     public static func weekdayShortUpper(epochDay: Int64) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "EEE"
-        return f.string(from: EpochDay.date(for: epochDay)).uppercased()
+        text(day: epochDay, "weekday") { $0.dateFormat = "EEE" }.uppercased()
     }
 
     public static func relativeDay(epochDay: Int64, today: Int64 = EpochDay.today()) -> String {
         if epochDay == today { return "Today" }
         if epochDay == today - 1 { return "Yesterday" }
         if epochDay == today + 1 { return "Tomorrow" }
-        let f = DateFormatter()
-        f.dateFormat = "EEE, MMM d, yyyy"
-        return f.string(from: EpochDay.date(for: epochDay))
+        return text(day: epochDay, "relative") { $0.setLocalizedDateFormatFromTemplate("EEE MMM d yyyy") }
+    }
+
+    /// "20:00" as the phone shows times.
+    public static func clock(hour: Int, minute: Int) -> String {
+        let millis = Int64(min(max(hour, 0), 23)) * 3_600_000 + Int64(min(max(minute, 0), 59)) * 60_000
+        return time(millis, zoneId: "GMT")
+    }
+
+    /// A reminder time that is stored as "HH:mm".
+    public static func clock(_ stored: String) -> String {
+        let parts = stored.split(separator: ":").compactMap { Int($0) }
+        guard parts.count == 2, (0...23).contains(parts[0]), (0...59).contains(parts[1]) else { return stored }
+        return clock(hour: parts[0], minute: parts[1])
     }
 
     public static func count(_ n: Int, _ noun: String) -> String {
         if n == 1 { return "1 \(noun)" }
+        let number = n.formatted()
         if noun.hasSuffix("y"), noun.count > 1 {
             let before = noun[noun.index(noun.endIndex, offsetBy: -2)]
             if !"aeiou".contains(before) {
-                return "\(n) \(noun.dropLast())ies"
+                return "\(number) \(noun.dropLast())ies"
             }
         }
-        return "\(n) \(noun)s"
+        return "\(number) \(noun)s"
     }
 
     public static func words(_ n: Int) -> String {
         if n >= 10_000 {
             return String(format: "%.1fk", Double(n) / 1000.0)
         }
-        let nf = NumberFormatter()
-        nf.numberStyle = .decimal
-        return nf.string(from: NSNumber(value: n)) ?? "\(n)"
+        return n.formatted()
     }
 
     public static func duration(ms: Int64) -> String {
         let s = max(0, ms / 1000)
-        return String(format: "%d:%02d", s / 60, s % 60)
+        return String(format: "%d:%02d", Int(s / 60), Int(s % 60))
     }
 
     public static func fileSize(_ bytes: Int64) -> String {
@@ -251,15 +298,26 @@ public enum JournalFmt {
         return "\(bytes) B"
     }
 
+    /// As it is typed and stored: without separators between the thousands.
     public static func number(_ value: Double) -> String {
-        if value.truncatingRemainder(dividingBy: 1.0) == 0 {
-            return "\(Int(value))"
-        }
-        return String(format: "%.1f", value)
+        guard value.isFinite else { return "0" }
+        if abs(value) >= 1e15 { return String(format: "%.0f", value) }
+        // Two digits at most, and none that say nothing: 2.5, not 2.50.
+        var text = String(format: "%.2f", value)
+        while text.hasSuffix("0") { text.removeLast() }
+        if text.hasSuffix(".") { text.removeLast() }
+        return text == "-0" ? "0" : text
+    }
+
+    /// Reads what the user typed. Many languages write 2,5 instead of 2.5.
+    public static func parseNumber(_ text: String) -> Double? {
+        let plain = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        guard let value = Double(plain), value.isFinite, abs(value) <= 1_000_000_000 else { return nil }
+        return value
     }
 
     public static func compactNumber(_ value: Double) -> String {
-        if value >= 1000 {
+        if value >= 1000, value.isFinite {
             return String(format: "%.1fk", value / 1000.0)
         }
         return number(value)
