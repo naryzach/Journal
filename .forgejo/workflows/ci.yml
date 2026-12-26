@@ -30,12 +30,14 @@ jobs:
         working-directory: ios
         run: swift test
       - name: Build iOS Release target
+        if: ${{ !cancelled() }}
         working-directory: ios
         run: |
           xcrun xcodebuild -project "$APP.xcodeproj" -scheme "$APP" -configuration Release -destination "generic/platform=iOS" \
             -derivedDataPath build/DerivedData \
             CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build
       - name: Try the app in the simulator
+        if: ${{ !cancelled() }}
         working-directory: ios
         run: |
           # Devices of its own, so that nothing on this Mac is changed.
