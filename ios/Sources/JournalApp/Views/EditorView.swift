@@ -1256,11 +1256,15 @@ private struct PromptPickerSheetView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 20) {
-                Text(prompt)
-                    .font(.system(size: 19, design: .serif))
-                    .foregroundStyle(palette.onSurface)
-                    .multilineTextAlignment(.center)
-                    .padding()
+                // Long questions and large letters can be scrolled, and are never cut off.
+                ScrollView {
+                    Text(prompt)
+                        .font(.system(size: 19, design: .serif))
+                        .foregroundStyle(palette.onSurface)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 16)
+                }
 
                 HStack(spacing: 12) {
                     Button("Another") {
@@ -1281,9 +1285,9 @@ private struct PromptPickerSheetView: View {
                     .foregroundStyle(palette.onPrimary)
                     .clipShape(Capsule())
                 }
-                Spacer()
             }
-            .padding(24)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
             .frame(maxWidth: .infinity)
             .background(palette.background.ignoresSafeArea())
             .navigationTitle("Need an idea?")
@@ -1294,7 +1298,7 @@ private struct PromptPickerSheetView: View {
                 }
             }
         }
-        .presentationDetents([.height(260)])
+        .presentationDetents([.height(280)])
     }
 }
 

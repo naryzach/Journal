@@ -62,12 +62,13 @@ public struct TimelineView: View {
                 palette.background.ignoresSafeArea()
 
                 VStack(spacing: 0) {
-                    if isSearching && !isSelecting {
-                        searchBar
+                    // They stay while entries are chosen: without them the list would jump under the finger.
+                    Group {
+                        if isSearching { searchBar }
+                        if appState.notebooks.count > 1 { notebookStrip }
                     }
-                    if appState.notebooks.count > 1 && !isSelecting {
-                        notebookStrip
-                    }
+                    .disabled(isSelecting)
+                    .opacity(isSelecting ? 0.4 : 1)
                     if hasQueryOrFilter {
                         activeFiltersBar
                     }
@@ -124,7 +125,7 @@ public struct TimelineView: View {
                 }
 
                 // Floating "Write" FAB
-                if !isSelecting {
+                if !isSelecting && !isTyping {
                     Button {
                         appState.openNewEntry(journalId: appState.selectedNotebookId)
                     } label: {
@@ -347,7 +348,7 @@ public struct TimelineView: View {
     private var timelineList: some View {
         ScrollView {
             LazyVStack(spacing: 8, pinnedViews: [.sectionHeaders]) {
-                if !hasQueryOrFilter && !isSelecting {
+                if !hasQueryOrFilter {
                     if !appState.backupSettings.anyActive && appState.activeEntries.count >= 3 && !appState.settings.backupNudgeDismissed {
                         backupNudgeCard
                     }
@@ -401,6 +402,8 @@ public struct TimelineView: View {
             .padding(.bottom, 96)
         }
         .scrollDismissesKeyboard(.immediately)
+        // Another choice of entries starts at the top.
+        .id("\(appState.searchQuery)|\(appState.filter)|\(appState.selectedNotebookId ?? "")")
     }
 
     private var promptCard: some View {

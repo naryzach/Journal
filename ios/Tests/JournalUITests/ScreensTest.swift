@@ -68,14 +68,18 @@ final class ScreensTest: XCTestCase {
     }
 
     /// Pulls the page up in steps until the middle of the element is free, and back down if it wasn't there.
-    private func reach(_ element: XCUIElement) {
+    /// - Parameter top: where a header ends that lies over the page.
+    private func reach(_ element: XCUIElement, below top: CGFloat = 90) {
+        let bar = app.tabBars.firstMatch
+        let bottom = (bar.exists && bar.isHittable ? bar.frame.minY : app.frame.height) - 14
         func isFree() -> Bool {
-            element.exists && element.isHittable && element.frame.midY < app.frame.height - 110 && element.frame.midY > 90
+            element.exists && element.isHittable && element.frame.midY < bottom && element.frame.midY > top
         }
         for (from, to) in [(0.55, 0.2), (0.3, 0.6)] {
             for _ in 0..<16 where !isFree() {
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from)).press(forDuration: 0.05,
-                    thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)), withVelocity: .default, thenHoldForDuration: 0.1)
+                // At the edge, where there is nothing that could take it for a tap.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.985, dy: from)).press(forDuration: 0.05,
+                    thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.985, dy: to)), withVelocity: .default, thenHoldForDuration: 0.1)
             }
         }
     }
@@ -678,7 +682,8 @@ final class ScreensTest: XCTestCase {
         app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         app.launch()
         picture("120-timeline-large", after: 1.5)
-        tap(entry("At the lake"), "an entry", scroll: true)
+        reach(entry("At the lake"), below: 300)
+        tap(entry("At the lake"), "an entry")
         picture("121-entry-large", after: 1)
         tap("Edit")
         picture("122-editor-large", after: 1.5)

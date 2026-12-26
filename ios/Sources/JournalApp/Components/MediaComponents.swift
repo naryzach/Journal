@@ -72,14 +72,8 @@ public struct PhotoViewerSheet: View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
 
-            TabView(selection: $currentIndex) {
-                ForEach(Array(urls.enumerated()), id: \.offset) { idx, url in
-                    ZoomablePhoto(url: url, label: "Photo \(idx + 1) of \(urls.count)")
-                        .tag(idx)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .ignoresSafeArea()
+            PhotoPages(urls: urls, index: $currentIndex)
+                .ignoresSafeArea()
 
             HStack {
                 if urls.count > 1 {
@@ -105,6 +99,61 @@ public struct PhotoViewerSheet: View {
                 .accessibilityLabel("Close")
             }
             .padding()
+        }
+    }
+}
+
+/// The photos next to each other. SwiftUI's own pages stopped halfway between two photos on phones with a notch.
+private struct PhotoPages: UIViewControllerRepresentable {
+    let urls: [URL]
+    @Binding var index: Int
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> UIPageViewController {
+        let pages = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal, options: [.interPageSpacing: 16])
+        pages.view.backgroundColor = .black
+        pages.dataSource = context.coordinator
+        pages.delegate = context.coordinator
+        if urls.indices.contains(index) {
+            pages.setViewControllers([context.coordinator.page(index)], direction: .forward, animated: false)
+        }
+        return pages
+    }
+
+    func updateUIViewController(_ pages: UIPageViewController, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+        var parent: PhotoPages
+
+        init(_ parent: PhotoPages) { self.parent = parent }
+
+        func page(_ index: Int) -> UIViewController {
+            let photo = ZoomablePhoto(url: parent.urls[index], label: "Photo \(index + 1) of \(parent.urls.count)").ignoresSafeArea()
+            let page = UIHostingController(rootView: photo)
+            page.view.backgroundColor = .clear
+            page.view.tag = index
+            return page
+        }
+
+        private func neighbor(_ page: UIViewController, _ step: Int) -> UIViewController? {
+            let index = page.view.tag + step
+            return parent.urls.indices.contains(index) ? self.page(index) : nil
+        }
+
+        func pageViewController(_ pages: UIPageViewController, viewControllerBefore page: UIViewController) -> UIViewController? {
+            neighbor(page, -1)
+        }
+
+        func pageViewController(_ pages: UIPageViewController, viewControllerAfter page: UIViewController) -> UIViewController? {
+            neighbor(page, 1)
+        }
+
+        func pageViewController(_ pages: UIPageViewController, didFinishAnimating finished: Bool, previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
+            guard completed, let shown = pages.viewControllers?.first else { return }
+            parent.index = shown.view.tag
         }
     }
 }
