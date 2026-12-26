@@ -71,7 +71,7 @@ class WebDavTest {
         assertEquals("MKCOL", r1.method); assertEquals("/remote.php/dav/files/me/Journal/", r1.path)
         assertEquals("MKCOL", r2.method); assertEquals("/remote.php/dav/files/me/Journal/Backups/", r2.path)
         assertEquals("PUT", put.method)
-        assertEquals("/remote.php/dav/files/me/Journal/Backups/.journal-backup-20261012-081500.zip.part", put.path)
+        assertEquals("/remote.php/dav/files/me/Journal/Backups/.journal-backup-20261012-081500.zip.tmp", put.path)
         assertEquals(1000L, put.bodySize)
         assertEquals("application/zip", put.getHeader("Content-Type"))
         assertEquals("MOVE", move.method); assertEquals(put.path, move.path)
@@ -91,7 +91,7 @@ class WebDavTest {
         }
         val seen = List(server.requestCount) { server.takeRequest() }
         assertTrue(seen.any { it.method == "PUT" && it.bodySize < 3_000_000 })
-        assertTrue(seen.filter { it.method == "PUT" }.all { it.path!!.endsWith("/.journal-backup-20261012-081500.zip.part") })
+        assertTrue(seen.filter { it.method == "PUT" }.all { it.path!!.endsWith("/.journal-backup-20261012-081500.zip.tmp") })
         assertFalse(seen.any { it.method == "MOVE" })
     }
 
@@ -106,20 +106,42 @@ class WebDavTest {
         assertEquals(1000L, seen[4].bodySize)
     }
 
+    /** Nextcloud answers 400 to names that end in .part. */
+    @Test fun a_server_that_refuses_the_temporary_name_gets_the_file_under_its_own_name() = runBlocking {
+        assertFalse(BackupNames.unfinished("journal-backup-20261012-081500.zip").endsWith("part"))
+        for (code in listOf(405, 400, 404, 201)) server.enqueue(MockResponse().setResponseCode(code)) // MKCOL, PUT, DELETE, PUT
+        dest("Journal").upload("journal-backup-20261012-081500.zip", backupFile())
+        val seen = List(server.requestCount) { server.takeRequest() }
+        assertEquals(listOf("MKCOL", "PUT", "DELETE", "PUT"), seen.map { it.method })
+        assertEquals("/remote.php/dav/files/me/Journal/journal-backup-20261012-081500.zip", seen[3].path)
+        assertEquals(1000L, seen[3].bodySize)
+    }
+
+    @Test fun a_server_that_is_full_never_sees_the_name_of_a_backup() {
+        for (code in listOf(405, 507)) server.enqueue(MockResponse().setResponseCode(code)) // MKCOL, PUT
+        try {
+            runBlocking { dest("Journal").upload("journal-backup-20261012-081500.zip", backupFile()) }
+            fail()
+        } catch (e: BackupException) {
+            assertTrue(e.message!!.contains("space"))
+        }
+        assertEquals(2, server.requestCount)
+    }
+
     @Test fun what_a_broken_upload_left_behind_is_not_listed_and_gets_cleared_away() = runBlocking {
-        val part = ".journal-backup-20261014-070000.zip.part"
-        val all = listing.replace("notes.txt", part).replace("</d:multistatus>", listOf("notes.txt", ".skilog-backup-20261014-070000.zip.part").joinToString("") {
+        val left = listOf(".journal-backup-20261014-070000.zip.tmp", ".journal-backup-20261013-070000.zip.part") // the second as 1.1.4 called them
+        val all = listing.replace("notes.txt", left[0]).replace("</d:multistatus>", listOf("notes.txt", left[1], ".skilog-backup-20261014-070000.zip.tmp").joinToString("") {
             "<d:response><d:href>/remote.php/dav/files/me/Journal/Backups/$it</d:href><d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat></d:response>"
         } + "</d:multistatus>")
         repeat(2) { server.enqueue(MockResponse().setResponseCode(207).setBody(all)) }
-        server.enqueue(MockResponse().setResponseCode(204)) // DELETE
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(204)) } // DELETE
         assertEquals(listOf("journal-backup-20261012-081500.zip", "journal-backup-20261013-090000.zip.enc"), dest().list().map { it.name })
         dest().removeUnfinished()
-        assertEquals(3, server.requestCount)
+        assertEquals(4, server.requestCount)
         repeat(2) { assertEquals("PROPFIND", server.takeRequest().method) }
-        val gone = server.takeRequest()
-        assertEquals("DELETE", gone.method)
-        assertEquals("/remote.php/dav/files/me/Journal/Backups/$part", gone.path)
+        val gone = List(2) { server.takeRequest() }
+        assertEquals(listOf("DELETE", "DELETE"), gone.map { it.method })
+        assertEquals(left.map { "/remote.php/dav/files/me/Journal/Backups/$it" }, gone.map { it.path })
     }
 
     @Test fun an_existing_folder_is_not_an_error() = runBlocking {

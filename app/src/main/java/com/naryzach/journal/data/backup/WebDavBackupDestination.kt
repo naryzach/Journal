@@ -136,21 +136,19 @@ class WebDavBackupDestination(
     override suspend fun upload(name: String, file: File) {
         call {
             ensureFolder()
-            val part = fileUrl(BackupNames.unfinished(name))
-            put(part, name, file)
-            val renamed = http.newCall(request(part, "MOVE", moveTo = fileUrl(name))).execute().use { it.code in listOf(200, 201, 204) }
+            val unfinished = fileUrl(BackupNames.unfinished(name))
+            val refused = put(unfinished, name, file).use { r -> (r.code in 400..499).also { if (!it) expect(r, 200, 201, 204) } }
+            val renamed = !refused && http.newCall(request(unfinished, "MOVE", moveTo = fileUrl(name))).execute().use { it.code in listOf(200, 201, 204) }
             if (!renamed) {
-                // some servers can't rename, for example behind a proxy that changes their address
-                http.newCall(request(part, "DELETE")).execute().close()
-                put(fileUrl(name), name, file)
+                // some servers don't take a name like that, and some can't rename, for example behind a proxy that changes their address
+                http.newCall(request(unfinished, "DELETE")).execute().close()
+                put(fileUrl(name), name, file).use { expect(it, 200, 201, 204) }
             }
         }
     }
 
-    private fun put(url: HttpUrl, name: String, file: File) {
+    private fun put(url: HttpUrl, name: String, file: File): Response =
         http.newCall(request(url, "PUT", file.asRequestBody(BackupNames.mimeFor(name).toMediaType()))).execute()
-            .use { expect(it, 200, 201, 204) }
-    }
 
     override suspend fun removeUnfinished() {
         call { files().filter { BackupNames.isUnfinished(it.name) }.forEach { http.newCall(request(fileUrl(it.name), "DELETE")).execute().close() } }
