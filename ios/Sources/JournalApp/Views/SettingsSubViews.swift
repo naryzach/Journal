@@ -430,6 +430,7 @@ public struct TemplatesSettingsView: View {
 }
 
 private struct TemplateEditorSheet: View {
+    @Environment(\.journalPalette) private var palette
     @Environment(\.dismiss) private var dismiss
     let template: JournalTemplate?
     let onSave: (JournalTemplate) -> Void
