@@ -35,3 +35,34 @@ jobs:
           xcrun xcodebuild -project "$APP.xcodeproj" -scheme "$APP" -configuration Release -destination "generic/platform=iOS" \
             -derivedDataPath build/DerivedData \
             CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build
+      - name: Try the app in the simulator
+        working-directory: ios
+        run: |
+          # Devices of its own, so that nothing on this Mac is changed.
+          phone=$(xcrun simctl create journal-ci-phone "iPhone 16")
+          small=$(xcrun simctl create journal-ci-small "iPhone SE (3rd generation)")
+          # A server for the backups, on this Mac only and with a certificate of its own.
+          python3 Tests/webdav_server.py "$PWD/build/server" 18457 > build/server.log 2>&1 &
+          server=$!
+          trap 'kill $server; xcrun simctl shutdown "$phone" || true; xcrun simctl shutdown "$small" || true; xcrun simctl delete "$phone" "$small"; xcrun simctl list devices | grep journal-ci || echo "The devices are gone"' EXIT
+          run_tests() {
+            TEST_RUNNER_SCREENS="$PWD/build/screens" TEST_RUNNER_SERVER=https://localhost:18457 xcrun xcodebuild "$@" -project "$APP.xcodeproj" -scheme "$APP" \
+              -destination "id=$phone" -destination "id=$small" -derivedDataPath build/DerivedData -quiet
+          }
+          report() {
+            for f in build/screens/problem-*.txt; do
+              { grep -v ' Other, ' "$f" | grep -vE '[{][{]-?[0-9.]+, (-|[0-9]{4})' | head -n 120 | sed -E 's/^ +/ /; s/0x[0-9a-f]+, //' | cut -c1-200; } || true
+            done
+            exit 1
+          }
+          run_tests test -skip-testing:"${APP}UITests/ScreensTest/testZ_Dark" || report
+          for device in "$phone" "$small"; do xcrun simctl bootstatus "$device" -b; xcrun simctl ui "$device" appearance dark; done
+          run_tests test-without-building -only-testing:"${APP}UITests/ScreensTest/testZ_Dark" || report
+      - name: Pictures of the screens
+        if: always() && github.event_name == 'pull_request'
+        uses: forgejo/upload-artifact@v4
+        with:
+          name: ios-screens
+          path: ios/build/screens
+          retention-days: 7
+          if-no-files-found: ignore

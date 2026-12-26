@@ -84,7 +84,7 @@ public struct MoreView: View {
                     NavigationLink {
                         AboutSettingsView()
                     } label: {
-                        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.4"
+                        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
                         moreRow(icon: "info.circle", title: "About", summary: "v\(ver) • Private & offline-first")
                     }
                 }
@@ -98,13 +98,7 @@ public struct MoreView: View {
 
     private var reminderSummary: String {
         if appState.settings.reminderEnabled {
-            var comps = DateComponents()
-            comps.hour = appState.settings.reminderHour
-            comps.minute = appState.settings.reminderMinute
-            let d = Calendar.current.date(from: comps) ?? Date()
-            let f = DateFormatter()
-            f.timeStyle = .short
-            return "Writing at \(f.string(from: d)), plus habits"
+            return "Writing at \(JournalFmt.clock(hour: appState.settings.reminderHour, minute: appState.settings.reminderMinute)), plus habits"
         }
         return "Writing & habits"
     }
@@ -115,6 +109,7 @@ public struct MoreView: View {
                 .font(.system(size: 18))
                 .foregroundStyle(palette.primary)
                 .frame(width: 26)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.body)

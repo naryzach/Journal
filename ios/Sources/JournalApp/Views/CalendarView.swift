@@ -31,38 +31,32 @@ public struct CalendarView: View {
         _displayedMonth = State(initialValue: m)
     }
 
-    private var today: Int64 { EpochDay.today() }
+    private var today: Int64 { appState.today }
     private var weekStartIso: Int { appState.settings.effectiveWeekStartIso }
 
     private var byDay: [Int64: DaySummary] {
-        let grouped = Dictionary(grouping: appState.activeEntries, by: \.dayEpoch)
-        return grouped.mapValues { list in
-            let rated = list.filter { $0.mood != .none }
-            let avg: Double? = rated.isEmpty ? nil : Double(rated.reduce(0) { $0 + $1.mood.rawValue }) / Double(rated.count)
-            return DaySummary(entries: list.count, words: list.reduce(0) { $0 + $1.wordCount }, avgMood: avg)
+        appState.once("calendar days") {
+            appState.entriesByDay.mapValues { list in
+                let rated = list.filter { $0.mood != .none }
+                let avg: Double? = rated.isEmpty ? nil : Double(rated.reduce(0) { $0 + $1.mood.rawValue }) / Double(rated.count)
+                return DaySummary(entries: list.count, words: list.reduce(0) { $0 + $1.wordCount }, avgMood: avg)
+            }
         }
     }
 
     private var completedHabitDays: Set<Int64> {
-        Set(appState.habitRecords.filter(\.completed).map(\.dayEpoch))
+        appState.once("habit days") { Set(appState.habitRecords.filter(\.completed).map(\.dayEpoch)) }
     }
 
-    private var dayEntries: [JournalEntry] {
-        appState.activeEntries.filter { $0.dayEpoch == selectedDay }.sorted { $0.createdAt < $1.createdAt }
-    }
+    private var dayEntries: [JournalEntry] { (appState.entriesByDay[selectedDay] ?? []).reversed() }
 
     private var dayHabits: [HabitProgress] {
         appState.habitProgress(forDay: selectedDay)
     }
 
-    private var weekdayNarrowHeaders: [String] {
-        let isoLetters = ["M", "T", "W", "T", "F", "S", "S"]
-        return (0..<7).map { isoLetters[(weekStartIso - 1 + $0) % 7] }
-    }
-
     public var body: some View {
         let map = byDay
-        let typical = JournalAnalytics.typicalWords(map.mapValues(\.words))
+        let typical = appState.once("typical words") { JournalAnalytics.typicalWords(map.mapValues(\.words)) }
         let habitDays = completedHabitDays
 
         NavigationStack {
@@ -70,8 +64,9 @@ public struct CalendarView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     // Weekday headers
                     HStack(spacing: 4) {
-                        ForEach(Array(weekdayNarrowHeaders.enumerated()), id: \.offset) { _, letter in
-                            Text(letter)
+                        ForEach(Weekday.week(from: weekStartIso)) { weekday in
+                            Text(weekday.letter)
+                                .accessibilityLabel(weekday.name)
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(palette.onSurfaceVariant)
                                 .frame(maxWidth: .infinity)
@@ -83,6 +78,7 @@ public struct CalendarView: View {
                         .gesture(
                             DragGesture(minimumDistance: 36, coordinateSpace: .local)
                                 .onEnded { value in
+                                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
                                     if value.translation.width < -40 { stepMonth(by: 1) }
                                     else if value.translation.width > 40 { stepMonth(by: -1) }
                                 }
@@ -109,6 +105,8 @@ public struct CalendarView: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
                             .overlay(Capsule().stroke(palette.outline, lineWidth: 1))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -147,19 +145,29 @@ public struct CalendarView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     Button { stepMonth(by: -1) } label: { Image(systemName: "chevron.left") }
+                        .accessibilityLabel("Previous month")
                     Button { stepMonth(by: 1) } label: { Image(systemName: "chevron.right") }
+                        .accessibilityLabel("Next month")
                     Button {
-                        let t = EpochDay.today()
-                        selectedDay = t
-                        let (y, m, _) = EpochDay.components(for: t)
-                        displayedYear = y
-                        displayedMonth = m
+                        select(today)
                     } label: {
                         Image(systemName: "calendar.badge.clock")
                     }
+                    .accessibilityLabel("Today")
                 }
             }
+            .onChange(of: appState.today) { [before = appState.today] now in
+                // Past midnight the page moves on, unless the user is looking at another day.
+                if selectedDay == before { select(now) }
+            }
         }
+    }
+
+    private func select(_ day: Int64) {
+        selectedDay = day
+        let (y, m, _) = EpochDay.components(for: day)
+        displayedYear = y
+        displayedMonth = m
     }
 
     // MARK: - Month Grid
@@ -224,6 +232,8 @@ public struct CalendarView: View {
 
                 Text("\(dayOfMonth)")
                     .font(.subheadline.weight(isToday || isSelected ? .bold : .regular))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
                     .foregroundStyle(textColor)
 
                 // Bottom-center 6pt mood dot
@@ -241,6 +251,12 @@ public struct CalendarView: View {
             .aspectRatio(1, contentMode: .fit)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(
+            JournalFmt.fullDate(epochDay: day)
+                + (info.map { ", " + JournalFmt.count($0.entries, "entry") } ?? "")
+                + (hasHabits ? ", habits done" : "")
+        )
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func monthSummaryLine(byDay: [Int64: DaySummary], habitDays: Set<Int64>) -> some View {
@@ -252,13 +268,13 @@ public struct CalendarView: View {
             let (y, m, _) = EpochDay.components(for: day)
             return y == displayedYear && m == displayedMonth
         }.count
-        let habitSuffix = habitsInMonth > 0 ? "  ·  \(habitsInMonth) habit days" : ""
+        let habitSuffix = habitsInMonth > 0 ? "  ·  \(JournalFmt.count(habitsInMonth, "habit day"))" : ""
 
         let text: String
         if inMonth.isEmpty && habitsInMonth == 0 {
             text = "No entries this month"
         } else if inMonth.isEmpty {
-            text = "\(habitsInMonth) habit days"
+            text = JournalFmt.count(habitsInMonth, "habit day")
         } else {
             let entryCount = inMonth.values.reduce(0) { $0 + $1.entries }
             let wordTotal = inMonth.values.reduce(0) { $0 + $1.words }
@@ -285,7 +301,7 @@ public struct CalendarView: View {
                             .foregroundStyle(palette.onSurface)
                     }
                     Spacer()
-                    Text("\(completedCount) of \(dayHabits.count) completed")
+                    Text("\(completedCount) of \(dayHabits.count) done")
                         .font(.caption)
                         .foregroundStyle(palette.onSurfaceVariant)
                 }
@@ -295,72 +311,27 @@ public struct CalendarView: View {
                     let hColor = Color(argb: habit.color)
                     let isDone = hp.isCompleted
                     HStack(spacing: 10) {
-                        Text(habit.icon).font(.title3)
+                        Text(habit.icon)
+                            .font(.title3)
+                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(habit.name)
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(palette.onSurface)
                             if habit.type == .numeric {
-                                Text("\(JournalFmt.number(hp.currentValue)) / \(JournalFmt.number(habit.targetValue)) \(habit.unit)")
-                                    .font(.caption)
-                                    .foregroundStyle(isDone ? hColor : palette.onSurfaceVariant)
+                                Text(JournalFmt.amount(hp))
+                                    .font(.caption.weight(isDone ? .semibold : .regular))
+                                    .foregroundStyle(palette.onSurfaceVariant)
                             }
                         }
-                        Spacer()
-                        if habit.type == .yesNo {
-                            Button {
-                                appState.toggleHabit(habitId: habit.id, dayEpoch: selectedDay)
-                            } label: {
-                                ZStack {
-                                    Circle()
-                                        .fill(isDone ? hColor : Color.clear)
-                                        .overlay(Circle().stroke(isDone ? hColor : palette.outline, lineWidth: 1.5))
-                                        .frame(width: 26, height: 26)
-                                    if isDone {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 12, weight: .bold))
-                                            .foregroundStyle(.white)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        } else {
-                            HStack(spacing: 6) {
-                                Button {
-                                    appState.incrementHabit(habitId: habit.id, dayEpoch: selectedDay, delta: -1)
-                                } label: {
-                                    Image(systemName: "minus")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(palette.onSurface)
-                                        .frame(width: 26, height: 26)
-                                        .background(palette.surfaceContainerHighest)
-                                        .clipShape(Circle())
-                                }
-                                .buttonStyle(.plain)
-
-                                Button {
-                                    appState.incrementHabit(habitId: habit.id, dayEpoch: selectedDay, delta: 1)
-                                } label: {
-                                    Image(systemName: "plus")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(isDone ? .white : palette.onPrimaryContainer)
-                                        .frame(width: 26, height: 26)
-                                        .background(isDone ? hColor : palette.primaryContainer)
-                                        .clipShape(Circle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
+                        Spacer(minLength: 4)
+                        HabitControls(progress: hp, day: selectedDay, size: 28)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
+                    .padding(.leading, 10)
+                    .padding(.trailing, 4)
+                    .padding(.vertical, 2)
                     .background(isDone ? hColor.opacity(0.12) : palette.surfaceContainerHighest.opacity(0.45))
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .onTapGesture {
-                        if habit.type == .yesNo {
-                            appState.toggleHabit(habitId: habit.id, dayEpoch: selectedDay)
-                        }
-                    }
                 }
             }
             .padding(14)

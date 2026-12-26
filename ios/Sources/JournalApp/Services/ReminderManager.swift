@@ -4,106 +4,86 @@ import UserNotifications
 import JournalKit
 #endif
 
-/// Schedules daily writing reminders, per-habit daily reminders, and background backup completion notifications.
-/// Never displays journal content in notification text for privacy.
-public enum ReminderManager {
-    private static let writingPrefix = "journal.writing.reminder."
-    private static let habitPrefix = "journal.habit.reminder."
+/// Hands the reminders to iOS, which shows them at their time. They never contain anything from the journal.
+@MainActor
+public final class ReminderManager {
+    private var planned: [PlannedReminder]?
+    private var work: Task<Void, Never>?
 
-    public static func requestPermission() async -> Bool {
-        let center = UNUserNotificationCenter.current()
-        return (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-    }
+    public init() {}
 
-    public static func authorizationStatus() async -> UNAuthorizationStatus {
-        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-    }
+    public enum Permission { case unknown, granted, denied }
 
-    public static func syncWritingReminder(settings: AppSettings) {
-        let center = UNUserNotificationCenter.current()
-        let ids = (1...7).map { "\(writingPrefix)\($0)" }
-        center.removePendingNotificationRequests(withIdentifiers: ids)
-        guard settings.reminderEnabled else { return }
-
-        Task {
-            let granted = await requestPermission()
-            guard granted else { return }
-            for isoDay in 1...7 {
-                let bit = 1 << (isoDay - 1)
-                guard (settings.reminderDays & bit) != 0 else { continue }
-                let appleWeekday = isoDay == 7 ? 1 : isoDay + 1 // Sun=1, Mon=2..Sat=7
-                var comps = DateComponents()
-                comps.weekday = appleWeekday
-                comps.hour = settings.reminderHour
-                comps.minute = settings.reminderMinute
-
-                let content = UNMutableNotificationContent()
-                content.title = "Time to write"
-                content.body = "Take a quiet minute to jot down how today felt."
-                content.sound = .default
-
-                let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
-                let req = UNNotificationRequest(identifier: "\(writingPrefix)\(isoDay)", content: content, trigger: trigger)
-                try? await center.add(req)
-            }
+    public static func permission() async -> Permission {
+        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+        case .notDetermined: return .unknown
+        case .denied: return .denied
+        default: return .granted
         }
     }
 
-    public static func syncHabitReminders(habits: [Habit]) {
-        let center = UNUserNotificationCenter.current()
-        center.getPendingNotificationRequests { requests in
-            let oldIds = requests.map(\.identifier).filter { $0.hasPrefix(habitPrefix) }
-            center.removePendingNotificationRequests(withIdentifiers: oldIds)
+    /// Asks the user, once. Afterwards iOS answers by itself.
+    @discardableResult
+    public static func requestPermission() async -> Bool {
+        (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+    }
 
-            let activeWithReminder = habits.filter { !$0.archived && $0.reminderTime != nil }
-            guard !activeWithReminder.isEmpty else { return }
-
-            Task {
-                let granted = await requestPermission()
-                guard granted else { return }
-                for habit in activeWithReminder {
-                    guard let timeStr = habit.reminderTime else { continue }
-                    let parts = timeStr.split(separator: ":").compactMap { Int($0) }
-                    let hour = parts.first ?? 9
-                    let minute = parts.count > 1 ? parts[1] : 0
-
-                    let content = UNMutableNotificationContent()
-                    content.title = "\(habit.icon) \(habit.name)"
-                    content.body = habit.description.isEmpty ? "Time for your daily habit." : habit.description
-                    content.sound = .default
-
-                    if habit.frequencyType == .specificDays {
-                        for isoDay in 1...7 {
-                            let bit = 1 << (isoDay - 1)
-                            guard (habit.daysOfWeek & bit) != 0 else { continue }
-                            var comps = DateComponents()
-                            comps.weekday = isoDay == 7 ? 1 : isoDay + 1
-                            comps.hour = hour
-                            comps.minute = minute
-                            let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
-                            let req = UNNotificationRequest(identifier: "\(habitPrefix)\(habit.id).\(isoDay)", content: content, trigger: trigger)
-                            try? await center.add(req)
-                        }
-                    } else {
-                        var comps = DateComponents()
-                        comps.hour = hour
-                        comps.minute = minute
-                        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
-                        let req = UNNotificationRequest(identifier: "\(habitPrefix)\(habit.id)", content: content, trigger: trigger)
-                        try? await center.add(req)
-                    }
+    /// Only does something when the plan is another one than last time.
+    /// - Parameter asking: whether the user may be asked for permission now, because they just set a reminder.
+    public func apply(_ plan: [PlannedReminder], asking: Bool = false) {
+        guard plan != planned || asking else { return }
+        planned = plan
+        let before = work
+        before?.cancel()
+        work = Task {
+            // One after the other, or an old plan could end up over the new one.
+            await before?.value
+            if !plan.isEmpty {
+                if asking { await Self.requestPermission() }
+                guard await Self.permission() == .granted else {
+                    planned = nil
+                    return
                 }
             }
+            guard !Task.isCancelled else { return }
+            let center = UNUserNotificationCenter.current()
+            let old = await center.pendingNotificationRequests().map(\.identifier).filter {
+                $0.hasPrefix(ReminderPlan.writingPrefix) || $0.hasPrefix(ReminderPlan.habitPrefix)
+            }
+            center.removePendingNotificationRequests(withIdentifiers: old)
+            for reminder in plan {
+                guard !Task.isCancelled else { return }
+                try? await center.add(Self.request(reminder))
+            }
         }
+    }
+
+    private static func request(_ reminder: PlannedReminder) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.title = reminder.title
+        content.body = reminder.body
+        content.sound = .default
+        var time = DateComponents()
+        time.hour = reminder.hour
+        time.minute = reminder.minute
+        if let day = reminder.onlyOn {
+            let date = EpochDay.components(for: day)
+            time.year = date.year
+            time.month = date.month
+            time.day = date.day
+        } else if let day = reminder.weekday {
+            // 1 is Sunday for iOS.
+            time.weekday = day % 7 + 1
+        }
+        let trigger = UNCalendarNotificationTrigger(dateMatching: time, repeats: reminder.onlyOn == nil)
+        return UNNotificationRequest(identifier: reminder.id, content: content, trigger: trigger)
     }
 
     public static func postBackupNotification(title: String, body: String) {
-        let center = UNUserNotificationCenter.current()
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
-        let req = UNNotificationRequest(identifier: "journal.backup.\(UUID().uuidString)", content: content, trigger: nil)
-        center.add(req)
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "journal.backup", content: content, trigger: nil))
     }
 }

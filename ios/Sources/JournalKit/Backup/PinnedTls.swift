@@ -2,124 +2,59 @@ import Foundation
 import CryptoKit
 import Security
 
-/// Self-signed TLS certificate pinning without a trust-all manager (port of Android `PinnedTls.kt`, commit c2dda49).
-///
-/// - `fingerprint(derData:)` computes colon-separated uppercase SHA-256 hex (`AA:BB:...`).
-/// - `matches(derData:pinnedSha256:)` checks exact SHA-256 fingerprint match (case-insensitive, whitespace-tolerant).
-/// - `PinnedTlsDelegate` validates normally via `SecTrustEvaluateWithError` first, and only falls back
-///   to trusting the server if the leaf certificate's SHA-256 matches the exact pinned fingerprint.
-/// - `fetchFingerprint(url:)` inspects the server's leaf certificate during TLS handshake and ALWAYS
-///   cancels the challenge (never trusts anything, sends no HTTP request or credentials).
+/// Lets the user accept one certificate they looked at, for a home server with a self-made one. Nothing else is trusted.
 public enum PinnedTls {
+    /// The SHA-256 of the certificate, as servers show it: `AA:BB:…`.
     public static func fingerprint(derData: Data) -> String {
-        let digest = SHA256.hash(data: derData)
-        return digest.map { String(format: "%02X", $0) }.joined(separator: ":")
+        SHA256.hash(data: derData).map { String(format: "%02X", $0) }.joined(separator: ":")
     }
 
     public static func normalizeFingerprint(_ raw: String) -> String {
-        raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            .uppercased()
-            .replacingOccurrences(of: " ", with: "")
+        raw.uppercased().filter { !$0.isWhitespace }
     }
 
+    /// An empty fingerprint fits no certificate.
     public static func matches(derData: Data, pinnedSha256: String) -> Bool {
         let expected = normalizeFingerprint(pinnedSha256)
-        guard !expected.isEmpty else { return false }
-        return fingerprint(derData: derData) == expected
+        return !expected.isEmpty && fingerprint(derData: derData) == expected
     }
 
-    public static func leafCertificateData(from trust: SecTrust) -> Data? {
-        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
-              let leaf = chain.first else {
-            return nil
-        }
+    static func leaf(of trust: SecTrust) -> Data? {
+        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first else { return nil }
         return SecCertificateCopyData(leaf) as Data
     }
 
-    /// Connects to an HTTPS URL solely to inspect its leaf certificate SHA-256 fingerprint.
-    /// Always cancels the TLS challenge so no HTTP request or credentials are ever transmitted.
-    public static func fetchFingerprint(url urlString: String) async throws -> String {
-        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalized = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
-        guard let url = URL(string: normalized), url.scheme?.lowercased() == "https", url.host != nil else {
-            throw WebDavError.other("That address isn't using HTTPS, so there is no certificate to trust.")
-        }
-
-        let inspector = CertificateInspectorDelegate()
+    /// Reads the fingerprint of the server's certificate. The connection is always broken off before anything is sent.
+    public static func fetchFingerprint(of address: URL) async throws -> String {
+        let look = CertificateLook()
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 10
-        let session = URLSession(configuration: config, delegate: inspector, delegateQueue: nil)
+        config.timeoutIntervalForRequest = 15
+        let session = URLSession(configuration: config, delegate: look, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: address)
         request.httpMethod = "HEAD"
-        do {
-            _ = try await session.data(for: request)
-        } catch {
-            // Expected: the inspector always cancels the challenge after recording the certificate.
-            if inspector.leafFingerprint == nil {
-                throw WebDavError.network("Couldn't reach that address to read its certificate (\(error.localizedDescription)).")
-            }
-        }
-
-        guard let fp = inspector.leafFingerprint else {
-            throw WebDavError.other("The server didn't present a certificate.")
-        }
-        return fp
+        _ = try? await session.data(for: request)
+        guard let found = look.found else { throw BackupError.failed("The server's certificate could not be read.") }
+        return found
     }
 }
 
-/// URLSessionDelegate that validates server trust via system roots first, and only falls back
-/// to accepting an exact user-approved SHA-256 leaf certificate fingerprint. Never acts as trust-all.
-public final class PinnedTlsDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
-    public let pinnedSha256: String
-
-    public init(pinnedSha256: String) {
-        self.pinnedSha256 = PinnedTls.normalizeFingerprint(pinnedSha256)
-        super.init()
-    }
-
-    public func urlSession(
-        _ session: URLSession,
-        didReceive challenge: URLAuthenticationChallenge,
-        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-    ) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              let trust = challenge.protectionSpace.serverTrust else {
-            completionHandler(.performDefaultHandling, nil)
-            return
-        }
-
-        // First try standard system trust evaluation
-        var error: CFError?
-        if SecTrustEvaluateWithError(trust, &error) {
-            completionHandler(.useCredential, URLCredential(trust: trust))
-            return
-        }
-
-        // Only if a specific fingerprint was explicitly pinned by the user, check exact match on leaf cert
-        if !pinnedSha256.isEmpty,
-           let leafData = PinnedTls.leafCertificateData(from: trust),
-           PinnedTls.matches(derData: leafData, pinnedSha256: pinnedSha256) {
-            completionHandler(.useCredential, URLCredential(trust: trust))
-            return
-        }
-
-        completionHandler(.cancelAuthenticationChallenge, nil)
-    }
-}
-
-/// Records the server's leaf certificate SHA-256 and ALWAYS cancels the authentication challenge.
-/// Never trusts any certificate.
-private final class CertificateInspectorDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
+final class PinnedTlsDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let pinned: String
+    private let origin: URL
     private let lock = NSLock()
-    private var _leafFingerprint: String?
+    private var refused = false
 
-    var leafFingerprint: String? {
+    /// The certificate was the reason why the last connection failed.
+    var refusedCertificate: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return _leafFingerprint
+        return refused
+    }
+
+    init(pinned: String, origin: URL) {
+        self.pinned = pinned
+        self.origin = origin
     }
 
     func urlSession(
@@ -127,14 +62,55 @@ private final class CertificateInspectorDelegate: NSObject, URLSessionDelegate, 
         didReceive challenge: URLAuthenticationChallenge,
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
-        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-           let trust = challenge.protectionSpace.serverTrust,
-           let leafData = PinnedTls.leafCertificateData(from: trust) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust else {
+            return completionHandler(.performDefaultHandling, nil)
+        }
+        if SecTrustEvaluateWithError(trust, nil) {
+            return completionHandler(.useCredential, URLCredential(trust: trust))
+        }
+        if let leaf = PinnedTls.leaf(of: trust), PinnedTls.matches(derData: leaf, pinnedSha256: pinned) {
+            return completionHandler(.useCredential, URLCredential(trust: trust))
+        }
+        lock.lock()
+        refused = true
+        lock.unlock()
+        completionHandler(.cancelAuthenticationChallenge, nil)
+    }
+
+    /// The password only goes to the server the user typed in, so a redirect to another one is not followed.
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        let same = request.url?.host == origin.host && request.url?.port == origin.port && request.url?.scheme == origin.scheme
+        completionHandler(same ? request : nil)
+    }
+}
+
+private final class CertificateLook: NSObject, URLSessionDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var fingerprint: String?
+
+    var found: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return fingerprint
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        if let trust = challenge.protectionSpace.serverTrust, let leaf = PinnedTls.leaf(of: trust) {
             lock.lock()
-            _leafFingerprint = PinnedTls.fingerprint(derData: leafData)
+            fingerprint = PinnedTls.fingerprint(derData: leaf)
             lock.unlock()
         }
-        // Always cancel: we are only inspecting the certificate, never trusting or sending HTTP traffic.
         completionHandler(.cancelAuthenticationChallenge, nil)
     }
 }

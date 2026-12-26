@@ -29,7 +29,8 @@ public struct HabitDetailSheet: View {
 
     private var habit: Habit { progress.habit }
     private var habitColor: Color { Color(argb: habit.color) }
-    private var today: Int64 { EpochDay.today() }
+    private var today: Int64 { appState.today }
+    private var weekdays: [Weekday] { Weekday.week(from: appState.settings.effectiveWeekStartIso) }
 
     public init(
         progress: HabitProgress,
@@ -53,11 +54,11 @@ public struct HabitDetailSheet: View {
     }
 
     private var recordsByDay: [Int64: HabitRecord] {
-        Dictionary(uniqueKeysWithValues: records.map { ($0.dayEpoch, $0) })
+        Dictionary(records.map { ($0.dayEpoch, $0) }, uniquingKeysWith: { _, last in last })
     }
 
     private var completedRecords: [Int64: HabitRecord] {
-        Dictionary(uniqueKeysWithValues: records.filter(\.completed).map { ($0.dayEpoch, $0) })
+        Dictionary(records.filter(\.completed).map { ($0.dayEpoch, $0) }, uniquingKeysWith: { _, last in last })
     }
 
     public var body: some View {
@@ -70,15 +71,14 @@ public struct HabitDetailSheet: View {
 
         let totalVolume = records.reduce(0.0) { $0 + $1.value }
         let maxDayValue = records.map(\.value).max() ?? 0.0
-        let avgPerActiveDay = totalCompletions > 0 ? totalVolume / Double(totalCompletions) : 0.0
+        let avgPerActiveDay = totalVolume > 0 ? totalVolume / Double(max(1, records.filter { $0.value > 0 }.count)) : 0.0
 
-        let weekdayCounts: [Int] = (1...7).map { isoDow in
-            completed.values.filter { EpochDay.isoWeekday(for: $0.dayEpoch) == isoDow }.count
+        let weekdays = weekdays
+        let weekdayCounts: [Int] = weekdays.map { weekday in
+            completed.keys.filter { EpochDay.isoWeekday(for: $0) == weekday.iso }.count
         }
-        let weekdayLetters = ["M", "T", "W", "T", "F", "S", "S"]
-        let weekdayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
         let maxW = weekdayCounts.max() ?? 0
-        let bestDayName: String? = maxW > 0 ? weekdayNames[weekdayCounts.firstIndex(of: maxW) ?? 0] : nil
+        let bestDayName: String? = maxW > 0 ? weekdays[weekdayCounts.firstIndex(of: maxW) ?? 0].name : nil
 
         NavigationStack {
             ScrollView {
@@ -115,10 +115,10 @@ public struct HabitDetailSheet: View {
                                 .font(.title3)
                                 .foregroundStyle(habit.reminderTime != nil ? palette.primary : palette.onSurfaceVariant)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(habit.reminderTime != nil ? "Daily reminder at \(habit.reminderTime!)" : "No reminder scheduled")
+                                Text(habit.reminderTime != nil ? "Reminder at \(JournalFmt.clock(habit.reminderTime!))" : "No reminder scheduled")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(palette.onSurface)
-                                Text(habit.reminderTime != nil ? "Scheduled on this device" : "Tap Edit below to add a reminder")
+                                Text(habit.reminderTime != nil ? "On the days it is planned for, until it is done" : "Tap Edit below to add a reminder")
                                     .font(.caption)
                                     .foregroundStyle(palette.onSurfaceVariant)
                             }
@@ -172,7 +172,7 @@ public struct HabitDetailSheet: View {
                                         .foregroundStyle(palette.primary)
                                 }
                             }
-                            ColumnBarsView(labels: weekdayLetters, values: weekdayCounts, barHeight: 56, accentColor: habitColor)
+                            ColumnBarsView(labels: weekdays.map(\.letter), values: weekdayCounts, barHeight: 56, accentColor: habitColor)
                         }
                         .padding(14)
                     }
@@ -268,14 +268,15 @@ public struct HabitDetailSheet: View {
         let monthVol = habit.type == .numeric
             ? (0..<daysInMonth).reduce(0.0) { $0 + (byDay[firstEpoch + Int64($1)]?.value ?? 0.0) }
             : 0.0
-        let rows = JournalAnalytics.monthGrid(year: displayYear, month: displayMonth, weekStartIso: 1)
+        let rows = JournalAnalytics.monthGrid(year: displayYear, month: displayMonth, weekStartIso: appState.settings.effectiveWeekStartIso)
 
         return AppCard(color: palette.surfaceContainerLow) {
             VStack(spacing: 10) {
                 HStack {
                     Button { stepMonth(-1) } label: {
-                        Image(systemName: "chevron.left").frame(width: 32, height: 32)
+                        Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
                     }
+                    .accessibilityLabel("Previous month")
                     Spacer()
                     VStack(spacing: 2) {
                         Text(JournalFmt.monthYear(year: displayYear, month: displayMonth))
@@ -291,13 +292,15 @@ public struct HabitDetailSheet: View {
                     }
                     Spacer()
                     Button { stepMonth(1) } label: {
-                        Image(systemName: "chevron.right").frame(width: 32, height: 32)
+                        Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle())
                     }
+                    .accessibilityLabel("Next month")
                 }
 
                 HStack(spacing: 4) {
-                    ForEach(["M", "T", "W", "T", "F", "S", "S"], id: \.self) { l in
-                        Text(l)
+                    ForEach(weekdays) { weekday in
+                        Text(weekday.letter)
+                            .accessibilityLabel(weekday.name)
                             .font(.caption2)
                             .foregroundStyle(palette.onSurfaceVariant)
                             .frame(maxWidth: .infinity)
@@ -309,7 +312,7 @@ public struct HabitDetailSheet: View {
                         HStack(spacing: 4) {
                             ForEach(Array(week.enumerated()), id: \.offset) { _, maybeDay in
                                 if let d = maybeDay {
-                                    let (_, _, dayNum) = EpochDay.components(for: d)
+                                    let dayNum = EpochDay.components(for: d).day
                                     let rec = byDay[d]
                                     let isDone = rec?.completed == true
                                     let val = rec?.value ?? 0
@@ -347,7 +350,7 @@ public struct HabitDetailSheet: View {
                                     }
                                     .frame(maxWidth: .infinity)
                                     .aspectRatio(1, contentMode: .fit)
-                                    .contentShape(Circle())
+                                    .contentShape(Rectangle())
                                     .onTapGesture {
                                         guard !isFuture else { return }
                                         if habit.type == .numeric {
@@ -360,6 +363,10 @@ public struct HabitDetailSheet: View {
                                         guard !isFuture else { return }
                                         editingDayEpoch = d
                                     }
+                                    .accessibilityElement(children: .ignore)
+                                    .accessibilityLabel(JournalFmt.fullDate(epochDay: d))
+                                    .accessibilityValue((hasVal && habit.type == .numeric ? "\(JournalFmt.number(val)) \(habit.unit), " : "") + (isDone ? "done" : "not done") + (hasNotes ? ", with a note" : ""))
+                                    .accessibilityAddTraits(isFuture ? [] : .isButton)
                                 } else {
                                     Color.clear
                                         .frame(maxWidth: .infinity)
@@ -370,7 +377,7 @@ public struct HabitDetailSheet: View {
                     }
                 }
 
-                Text(habit.type == .numeric ? "Tap any date to edit quantity & notes" : "Tap any date to toggle • Long-press for notes")
+                Text(habit.type == .numeric ? "Tap a day to change the amount or add a note" : "Tap a day to check it off, hold it to add a note")
                     .font(.caption2)
                     .foregroundStyle(palette.onSurfaceVariant)
             }
@@ -409,20 +416,22 @@ private struct HabitDayEditorSheet: View {
         _notes = State(initialValue: record?.notes ?? "")
     }
 
-    private var currentValue: Double { Double(valueText) ?? 0 }
+    /// nil if what was typed is not a number.
+    private var currentValue: Double? { valueText.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : JournalFmt.parseNumber(valueText) }
 
     var body: some View {
         let steps: [Double] = habit.targetValue >= 100 ? [-25, -10, 10, 25] : (habit.targetValue >= 20 ? [-10, -5, 5, 10] : [-5, -1, 1, 5])
         NavigationStack {
             Form {
-                Section(JournalFmt.relativeDay(epochDay: dayEpoch)) {
+                Section(JournalFmt.fullDate(epochDay: dayEpoch)) {
                     if habit.type == .numeric {
-                        TextField("Amount (\(habit.unit))", text: $valueText)
+                        TextField(habit.unit.isEmpty ? "Amount" : "Amount (\(habit.unit))", text: $valueText)
+                            .accessibilityLabel("Amount")
                             .keyboardType(.decimalPad)
                         HStack {
                             ForEach(steps, id: \.self) { delta in
                                 Button(delta > 0 ? "+\(Int(delta))" : "\(Int(delta))") {
-                                    let next = max(0, currentValue + delta)
+                                    let next = max(0, (currentValue ?? 0) + delta)
                                     valueText = JournalFmt.number(next)
                                 }
                                 .buttonStyle(.bordered)
@@ -445,13 +454,14 @@ private struct HabitDayEditorSheet: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Save") {
-                        let val = habit.type == .numeric ? currentValue : (completedToggle ? 1.0 : 0.0)
+                        let val = habit.type == .numeric ? (currentValue ?? 0) : (completedToggle ? 1.0 : 0.0)
                         onSave(val, notes)
                     }
+                    .disabled(habit.type == .numeric && (currentValue ?? -1) < 0)
                     .fontWeight(.semibold)
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 }

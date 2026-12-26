@@ -6,6 +6,7 @@ import JournalKit
 public struct MainTabView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var lockManager: AppLockManager
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.journalPalette) private var palette
 
     public init() {}
@@ -46,28 +47,24 @@ public struct MainTabView: View {
             .tint(palette.primary)
             .fullScreenCover(item: $appState.editorRequest) { req in
                 EditorView(request: req)
+                    // Another request is another editor.
+                    .id(req.id)
                     .environmentObject(appState)
                     .journalTheme(appState.settings)
             }
 
-            if lockManager.isLocked {
-                LockScreenView()
-                    .transition(.opacity)
-                    .zIndex(10)
-            } else if lockManager.isPrivacyBlurVisible {
-                ZStack {
-                    palette.background.ignoresSafeArea()
-                    VStack(spacing: 12) {
-                        Image(systemName: "book.closed.fill")
-                            .font(.system(size: 48))
-                            .foregroundStyle(palette.primary)
-                        Text("Journal")
-                            .font(.title2.weight(.semibold))
-                            .foregroundStyle(palette.onSurface)
-                    }
-                }
-                .zIndex(9)
-            }
+            // The lock has a window of its own. This is for the moment until it is there.
+            if lockManager.isLocked { palette.background.ignoresSafeArea() }
+        }
+        .onAppear { if scenePhase == .active { appState.phaseChanged(.active) } }
+        .alert(
+            appState.dataProblem?.title ?? "",
+            isPresented: Binding(get: { appState.dataProblem != nil }, set: { if !$0 { appState.dataProblem = nil } }),
+            presenting: appState.dataProblem
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { problem in
+            Text(problem.message)
         }
     }
 }

@@ -19,9 +19,9 @@ public struct EntryDetailView: View {
     @State private var showingMoveDialog = false
     @State private var confirmingTrash = false
     @State private var confirmingDeleteForever = false
-    @State private var photoViewerIndex: Int? = nil
+    @State private var openPhoto: OpenPhoto? = nil
     @State private var shareItem: SharePayload? = nil
-    @State private var filteredListTarget: FilteredListTarget? = nil
+    @State private var problem: String? = nil
 
     private var entry: JournalEntry? {
         appState.repository.entry(id: entryId)
@@ -44,13 +44,9 @@ public struct EntryDetailView: View {
         .sheet(item: $shareItem) { payload in
             ActivityShareSheet(items: payload.items)
         }
-        .sheet(item: $filteredListTarget) { target in
-            NavigationStack {
-                FilteredEntriesListView(target: target)
-                    .environmentObject(appState)
-                    .journalTheme(appState.settings)
-            }
-        }
+        .alert("That didn't work", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } }), presenting: problem) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { Text($0) }
     }
 
     private func readerBody(_ entry: JournalEntry) -> some View {
@@ -70,12 +66,12 @@ public struct EntryDetailView: View {
                             appState.restoreEntries(ids: [entry.id])
                         }
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.primary)
+                        .foregroundStyle(palette.onErrorContainer)
                         Button("Delete") {
                             confirmingDeleteForever = true
                         }
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.error)
+                        .foregroundStyle(palette.onErrorContainer)
                     }
                     .padding(12)
                     .background(palette.errorContainer)
@@ -153,17 +149,24 @@ public struct EntryDetailView: View {
                 if !photos.isEmpty {
                     let photoURLs = photos.map { appState.mediaURL(for: $0.fileName) }
                     if photos.count == 1 {
-                        PhotoThumbnailView(url: photoURLs[0], cornerRadius: 16)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 240)
-                            .onTapGesture { photoViewerIndex = 0 }
-                            .padding(.top, 6)
+                        Button { openPhoto = OpenPhoto(index: 0) } label: {
+                            PhotoThumbnailView(url: photoURLs[0], cornerRadius: 16)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 240)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 6)
                     } else {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(Array(photoURLs.enumerated()), id: \.offset) { idx, url in
-                                    PhotoThumbnailView(url: url, size: CGSize(width: 150, height: 150), cornerRadius: 14)
-                                        .onTapGesture { photoViewerIndex = idx }
+                                    Button { openPhoto = OpenPhoto(index: idx) } label: {
+                                        PhotoThumbnailView(
+                                            url: url, size: CGSize(width: 150, height: 150), cornerRadius: 14,
+                                            label: "Photo \(idx + 1) of \(photoURLs.count)"
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
@@ -185,9 +188,8 @@ public struct EntryDetailView: View {
                 if !entry.people.isEmpty {
                     FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
                         ForEach(entry.people, id: \.self) { person in
-                            PersonChip(person: person) {
-                                filteredListTarget = .person(person)
-                            }
+                            NavigationLink { FilteredEntriesListView(target: .person(person)) } label: { PersonChip(person: person) }
+                                .buttonStyle(.plain)
                         }
                     }
                     .padding(.top, 6)
@@ -197,9 +199,8 @@ public struct EntryDetailView: View {
                 if !entry.tags.isEmpty {
                     FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
                         ForEach(entry.tags, id: \.self) { tag in
-                            TagChip(tag: tag) {
-                                filteredListTarget = .tag(tag)
-                            }
+                            NavigationLink { FilteredEntriesListView(target: .tag(tag)) } label: { TagChip(tag: tag) }
+                                .buttonStyle(.plain)
                         }
                     }
                     .padding(.top, 4)
@@ -226,16 +227,17 @@ public struct EntryDetailView: View {
                         Image(systemName: entry.starred ? "star.fill" : "star")
                             .foregroundStyle(entry.starred ? palette.tertiary : palette.onSurfaceVariant)
                     }
+                    .accessibilityLabel(entry.starred ? "Remove from favorites" : "Add to favorites")
 
                     Button {
                         appState.openEditor(for: entry)
                     } label: {
                         Image(systemName: "pencil")
                     }
+                    .accessibilityLabel("Edit")
 
                     Menu {
                         Button {
-                            appState.lockManager.expectExternalScreen()
                             let txt = appState.repository.renderPlainText(entry: entry)
                             shareItem = SharePayload(items: [txt])
                         } label: {
@@ -243,10 +245,7 @@ public struct EntryDetailView: View {
                         }
 
                         Button {
-                            appState.lockManager.expectExternalScreen()
-                            if let pdfURL = backupService.renderPDF(entries: [entry], title: entry.title.isEmpty ? "Journal-\(EpochDay.isoString(for: entry.dayEpoch))" : entry.title) {
-                                shareItem = SharePayload(items: [pdfURL])
-                            }
+                            sharePdf(entry)
                         } label: {
                             Label("Share as PDF", systemImage: "doc.richtext")
                         }
@@ -260,7 +259,8 @@ public struct EntryDetailView: View {
                         }
 
                         Button {
-                            _ = appState.duplicateEntry(id: entry.id)
+                            // Opened at once, or it would look as if nothing had happened.
+                            if let copy = appState.duplicateEntry(id: entry.id) { appState.openEditor(for: copy) }
                         } label: {
                             Label("Duplicate", systemImage: "doc.on.doc")
                         }
@@ -274,17 +274,13 @@ public struct EntryDetailView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
+                            .accessibilityLabel("More")
                     }
                 }
             }
         }
-        .fullScreenCover(isPresented: Binding(
-            get: { photoViewerIndex != nil },
-            set: { if !$0 { photoViewerIndex = nil } }
-        )) {
-            if let idx = photoViewerIndex {
-                PhotoViewerSheet(urls: photos.map { appState.mediaURL(for: $0.fileName) }, initialIndex: idx)
-            }
+        .fullScreenCover(item: $openPhoto) { open in
+            PhotoViewerSheet(urls: photos.map { appState.mediaURL(for: $0.fileName) }, initialIndex: open.index)
         }
         .confirmationDialog("Move to journal", isPresented: $showingMoveDialog, titleVisibility: .visible) {
             ForEach(appState.notebooks) { n in
@@ -313,6 +309,17 @@ public struct EntryDetailView: View {
             Text("This entry, its photos and voice notes will be gone for good.")
         }
     }
+
+    private func sharePdf(_ entry: JournalEntry) {
+        Task {
+            do {
+                let title = entry.title.isEmpty ? "Journal \(EpochDay.isoString(for: entry.dayEpoch))" : entry.title
+                shareItem = SharePayload(items: [try await backupService.sharePdf([entry], title: title)])
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+    }
 }
 
 // MARK: - Filtered Entries List (for tapping TagChip or PersonChip)
@@ -339,7 +346,6 @@ public enum FilteredListTarget: Identifiable, Hashable {
 public struct FilteredEntriesListView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.journalPalette) private var palette
-    @Environment(\.dismiss) private var dismiss
     let target: FilteredListTarget
 
     private var matchingEntries: [JournalEntry] {
@@ -378,11 +384,6 @@ public struct FilteredEntriesListView: View {
         .background(palette.background.ignoresSafeArea())
         .navigationTitle(target.title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button("Done") { dismiss() }
-            }
-        }
     }
 }
 

@@ -4,397 +4,503 @@ import UniformTypeIdentifiers
 import JournalKit
 #endif
 
-/// Full Backup Screen matching Android `BackupScreen.kt`:
-/// - WebDAV NAS configuration (URL, username, Keychain password, folder)
-/// - Self-signed TLS certificate inspection & exact SHA-256 pinning (commit c2dda49) + Forget option
-/// - AES-256-GCM passphrase encryption (`JRNLENC1`, Keychain stored)
-/// - Local / iCloud folder backup destination
-/// - Manual "Back up now" with background task completion (commit 16c99d2)
-/// - Remote backup listing, pruning, and Merge/Replace restore
+/// Where backups go and when, and how they come back.
 public struct BackupView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var backupService: BackupService
     @Environment(\.journalPalette) private var palette
 
-    @State private var webDavEnabled: Bool = false
-    @State private var webDavUrl: String = ""
-    @State private var webDavUser: String = ""
-    @State private var webDavPassword: String = ""
-    @State private var webDavFolder: String = "Journal"
-    @State private var trustedSha: String = ""
+    @State private var address = ""
+    @State private var user = ""
+    @State private var password = ""
+    @State private var folder = "Journal"
+    @State private var passphrase = ""
+    @State private var repeated = ""
+    @State private var isChangingPassphrase = false
 
-    @State private var folderEnabled: Bool = false
-    @State private var encryptBackups: Bool = false
-    @State private var passphrase: String = ""
-    @State private var includeMedia: Bool = true
-    @State private var keepLast: Int = 7
-    @State private var autoMode: AutoBackup = .off
-
+    @State private var notice: Notice?
     @State private var showingFolderPicker = false
-    @State private var restoringBackup: RemoteBackup? = nil
-    @State private var restoreMode: ImportMode = .merge
-    @State private var restorePassphrase: String = ""
-    @State private var restoreStatus: String? = nil
+    /// The certificate of a server that nobody vouches for, waiting for the user's decision.
+    @State private var certificate: String?
+    @State private var found: [BackupPlace: [BackupFile]] = [:]
+    @State private var restoring: Found?
+    @State private var deleting: Found?
+    @State private var locked: LockedFile?
+
+    private struct Found: Identifiable {
+        let place: BackupPlace
+        let file: BackupFile
+        var id: String { place.rawValue + file.name }
+    }
+
+    private var settings: BackupSettings { appState.backupSettings }
+    private var isBusy: Bool { backupService.job != nil }
+    private var places: [BackupPlace] { JournalBackups.activePlaces(settings) }
 
     public init() {}
 
     public var body: some View {
         List {
-            // Manual Backup Now
-            Section {
-                Button {
-                    saveConfig()
-                    backupService.runManualBackup()
-                } label: {
-                    HStack {
-                        if backupService.isRunning {
-                            ProgressView().padding(.trailing, 6)
-                            Text(backupService.progressMessage.isEmpty ? "Working…" : backupService.progressMessage)
-                        } else {
-                            Image(systemName: "icloud.and.arrow.up.fill")
-                            Text("Back up now")
-                                .fontWeight(.semibold)
-                        }
-                        Spacer()
-                    }
-                    .foregroundStyle(palette.primary)
-                }
-                .disabled(backupService.isRunning || (!webDavEnabled && !folderEnabled))
+            now
+            server
+            folderSection
+            options
+            encryption
+            if !places.isEmpty { restore }
+        }
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .background(palette.background.ignoresSafeArea())
+        .navigationTitle("Backup")
+        .onAppear(perform: load)
+        .fileImporter(isPresented: $showingFolderPicker, allowedContentTypes: [.folder]) { use(folder: $0) }
+        .alert("Trust this server?", isPresented: isSet($certificate), presenting: certificate) { print in
+            Button("Trust it") { connect(trusting: print) }
+            Button("Cancel", role: .cancel) {}
+        } message: { print in
+            Text("Nobody vouches for its certificate, which is normal for a home server. Only go on if this is your server's fingerprint:\n\n\(print)")
+        }
+        .confirmationDialog(restoring.map { "Backup from \($0.file.label)" } ?? "", isPresented: isSet($restoring), titleVisibility: .visible, presenting: restoring) { item in
+            Button("Add what is missing here") { bringBack(item, .merge) }
+            Button("Replace everything", role: .destructive) { bringBack(item, .replace) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Adding keeps the newer version of each entry. Replacing first deletes everything that is in the journal on this phone.")
+        }
+        .confirmationDialog(deleting.map { "Delete the backup from \($0.file.label)?" } ?? "", isPresented: isSet($deleting), titleVisibility: .visible, presenting: deleting) { item in
+            Button("Delete", role: .destructive) { delete(item) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("It can't be brought back.")
+        }
+        .passphrasePrompt($locked) { notice = $0 }
+    }
 
-                if let notice = backupService.lastNotice {
-                    Text(notice)
-                        .font(.caption)
-                        .foregroundStyle(palette.good)
+    private func isSet<T>(_ value: Binding<T?>) -> Binding<Bool> {
+        Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
+    }
+
+    private func setting<T>(_ path: WritableKeyPath<BackupSettings, T>) -> Binding<T> {
+        Binding(get: { appState.backupSettings[keyPath: path] }, set: { value in appState.updateBackupSettings { $0[keyPath: path] = value } })
+    }
+
+    // MARK: - Sections
+
+    private var now: some View {
+        Section {
+            Button {
+                Keyboard.close()
+                notice = nil
+                Task {
+                    notice = await backupService.backUpNow()
+                    found = [:]
                 }
-                if let err = backupService.lastError {
-                    Text(err)
-                        .font(.caption)
-                        .foregroundStyle(palette.error)
+            } label: {
+                HStack(spacing: 8) {
+                    if let job = backupService.job {
+                        ProgressView()
+                        Text(job)
+                    } else {
+                        Image(systemName: "icloud.and.arrow.up.fill")
+                        Text("Back up now").fontWeight(.semibold)
+                    }
                 }
-            } header: {
-                Text("Backup")
-            } footer: {
-                Text("A manual backup continues in the background if you switch apps and notifies you when done.")
+                .foregroundStyle(places.isEmpty ? palette.outline : palette.primary)
             }
-            .listRowBackground(palette.surfaceContainer)
+            .disabled(isBusy || places.isEmpty)
+            if let notice { NoticeText(notice) }
+        } footer: {
+            Text(places.isEmpty ? "Your journal is only on this phone. Set up a server or a folder below." : "The backup goes on for a while when you leave the app.")
+        }
+        .listRowBackground(palette.surfaceContainer)
+    }
 
-            // WebDAV NAS
-            Section {
-                Toggle("Enable NAS (WebDAV)", isOn: $webDavEnabled)
+    private var server: some View {
+        Section {
+            if settings.webDav.isConfigured {
+                Toggle("Back up to this server", isOn: setting(\.webDav.enabled))
                     .tint(palette.primary)
-                    .onChange(of: webDavEnabled) { _ in saveConfig() }
-
-                TextField("Server URL (e.g. https://nas.local:5006)", text: $webDavUrl)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                TextField("Username", text: $webDavUser)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                SecureField("Password (stored in Keychain)", text: $webDavPassword)
-                TextField("Remote folder", text: $webDavFolder)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-
-                HStack {
-                    Button("Save & Test connection") {
-                        saveConfig()
-                        Task {
-                            await backupService.testWebDav(
-                                url: webDavUrl,
-                                user: webDavUser,
-                                password: webDavPassword,
-                                folder: webDavFolder,
-                                trustedSha: trustedSha
-                            )
-                        }
-                    }
-                    .disabled(webDavUrl.trimmingCharacters(in: .whitespaces).isEmpty || backupService.isRunning)
-
-                    Spacer()
-
-                    Button("Inspect cert") {
-                        saveConfig()
-                        Task { await backupService.inspectCertificate(url: webDavUrl) }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(palette.onSurfaceVariant)
-                    .disabled(webDavUrl.trimmingCharacters(in: .whitespaces).isEmpty || backupService.isRunning)
-                }
-
-                // Pinned self-signed certificate status
-                if !trustedSha.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Label("Pinned TLS certificate", systemImage: "checkmark.shield.fill")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.good)
-                            Spacer()
-                            Button("Forget") {
-                                trustedSha = ""
-                                saveConfig()
-                            }
+            }
+            TextField(String("https://nas.example.com:5006"), text: $address)
+                .accessibilityLabel("Server address")
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+            TextField("Username", text: $user)
+                .accessibilityLabel("Username")
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            SecureField("Password", text: $password)
+                .accessibilityLabel("Password")
+            TextField("Folder on the server", text: $folder)
+                .accessibilityLabel("Folder on the server")
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Test and save") { connect() }
+                .fontWeight(.semibold)
+                .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty || isBusy)
+            if !settings.webDav.trustedCertSha256.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Label("Certificate you trust", systemImage: "checkmark.shield.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.good)
+                        Spacer()
+                        Button("Forget") { appState.updateBackupSettings { $0.webDav.trustedCertSha256 = "" } }
+                            .buttonStyle(.borderless)
                             .font(.caption)
                             .foregroundStyle(palette.error)
-                        }
-                        Text(trustedSha)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(palette.onSurfaceVariant)
                     }
-                }
-
-                if appState.backupSettings.webDav.lastAt > 0 {
-                    let ok = appState.backupSettings.webDav.lastOk
-                    Text("\(ok ? "Last backup" : "Last error"): \(JournalFmt.dateTime(appState.backupSettings.webDav.lastAt)) — \(appState.backupSettings.webDav.lastMessage)")
-                        .font(.caption)
-                        .foregroundStyle(ok ? palette.onSurfaceVariant : palette.error)
-                }
-            } header: {
-                Text("NAS / WebDAV")
-            } footer: {
-                Text("Works with Synology, QNAP, TrueNAS, Nextcloud, ownCloud, and any WebDAV server. Self-signed certificates are pinned by exact SHA-256 fingerprint.")
-            }
-            .listRowBackground(palette.surfaceContainer)
-
-            // Local / iCloud Folder
-            Section("Local or iCloud Drive folder") {
-                Toggle("Enable folder backup", isOn: $folderEnabled)
-                    .tint(palette.primary)
-                    .onChange(of: folderEnabled) { _ in saveConfig() }
-
-                Button {
-                    appState.lockManager.expectExternalScreen()
-                    showingFolderPicker = true
-                } label: {
-                    HStack {
-                        Text(appState.backupSettings.folder.isConfigured ? appState.backupSettings.folder.label : "Choose backup folder…")
-                            .foregroundStyle(palette.onSurface)
-                        Spacer()
-                        Image(systemName: "folder")
-                            .foregroundStyle(palette.primary)
-                    }
-                }
-
-                if appState.backupSettings.folder.lastAt > 0 {
-                    Text("Last saved: \(JournalFmt.dateTime(appState.backupSettings.folder.lastAt)) — \(appState.backupSettings.folder.lastMessage)")
-                        .font(.caption)
+                    Text(settings.webDav.trustedCertSha256)
+                        .font(.caption2.monospaced())
                         .foregroundStyle(palette.onSurfaceVariant)
                 }
             }
-            .listRowBackground(palette.surfaceContainer)
+            last(settings.webDav.lastAt, settings.webDav.lastOk, settings.webDav.lastMessage)
+        } header: {
+            Text("Server")
+        } footer: {
+            Text("Synology, QNAP, TrueNAS, Nextcloud, ownCloud: anything that speaks WebDAV over https.")
+        }
+        .listRowBackground(palette.surfaceContainer)
+    }
 
-            // Options & Encryption
-            Section {
-                Toggle("Encrypt backups (AES-256-GCM)", isOn: $encryptBackups)
+    private var folderSection: some View {
+        Section {
+            if settings.folder.isConfigured {
+                Toggle("Back up to this folder", isOn: setting(\.folder.enabled))
                     .tint(palette.primary)
-                    .onChange(of: encryptBackups) { _ in saveConfig() }
-
-                if encryptBackups {
-                    SecureField("Backup passphrase (required)", text: $passphrase)
-                        .onChange(of: passphrase) { newVal in
-                            KeychainStore.set(newVal, for: .backupPassphrase)
-                        }
-                }
-
-                Toggle("Include photos & voice notes", isOn: $includeMedia)
-                    .tint(palette.primary)
-                    .onChange(of: includeMedia) { _ in saveConfig() }
-
-                Stepper("Keep newest \(keepLast) backups", value: $keepLast, in: 1...50)
-                    .onChange(of: keepLast) { _ in saveConfig() }
-
-                Picker("Automatic reminder", selection: $autoMode) {
-                    ForEach(AutoBackup.allCases, id: \.self) { m in
-                        Text(m.label).tag(m)
-                    }
-                }
-                .onChange(of: autoMode) { _ in saveConfig() }
-            } header: {
-                Text("Options & Encryption")
-            } footer: {
-                Text("Encrypted backups use PBKDF2-HMAC-SHA256 + AES-256-GCM (JRNLENC1 format), compatible with Journal for Android. Don't lose your passphrase.")
             }
-            .listRowBackground(palette.surfaceContainer)
+            Button { showingFolderPicker = true } label: {
+                HStack {
+                    Text(settings.folder.isConfigured ? settings.folder.label : "Choose a folder…")
+                        .foregroundStyle(palette.onSurface)
+                    Spacer()
+                    Image(systemName: "folder").foregroundStyle(palette.primary)
+                }
+            }
+            last(settings.folder.lastAt, settings.folder.lastOk, settings.folder.lastMessage)
+        } header: {
+            Text("Folder")
+        } footer: {
+            Text("In iCloud Drive, on this iPhone, or of any app that shows up in Files.")
+        }
+        .listRowBackground(palette.surfaceContainer)
+    }
 
-            // Remote backups list & restore
-            if webDavEnabled && !webDavUrl.isEmpty {
-                Section("Remote backups on NAS") {
-                    Button {
-                        saveConfig()
-                        Task { await backupService.refreshRemoteBackups() }
-                    } label: {
-                        Label("Refresh remote backups", systemImage: "arrow.clockwise")
+    @ViewBuilder private func last(_ at: Int64, _ isOk: Bool, _ message: String) -> some View {
+        if at > 0 {
+            Text("\(isOk ? "Last backup" : "Failed on") \(JournalFmt.dateTime(at)). \(message)")
+                .font(.caption)
+                .foregroundStyle(isOk ? palette.onSurfaceVariant : palette.error)
+        }
+    }
+
+    private var options: some View {
+        Section {
+            Picker("Automatically", selection: setting(\.auto)) {
+                ForEach(AutoBackup.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            if settings.auto != .off {
+                Toggle("To the server only on Wi-Fi", isOn: setting(\.wifiOnly))
+                    .tint(palette.primary)
+            }
+            Toggle("With photos and voice notes", isOn: setting(\.includeMedia))
+                .tint(palette.primary)
+            Stepper("Keep the latest \(settings.keepLast)", value: setting(\.keepLast), in: 1...50)
+        } header: {
+            Text("When and what")
+        } footer: {
+            if settings.auto != .off {
+                Text("iOS doesn't let an app start by itself at a set time. Journal makes the backup when you open or leave it.")
+            }
+        }
+        .listRowBackground(palette.surfaceContainer)
+    }
+
+    private var encryption: some View {
+        Section {
+            Toggle("Encrypt the backups", isOn: Binding(get: { settings.encrypt || isChangingPassphrase }, set: { isOn in
+                passphrase = ""
+                repeated = ""
+                // It is on once there is a passphrase.
+                isChangingPassphrase = isOn && !hasPassphrase
+                appState.updateBackupSettings { $0.encrypt = isOn && hasPassphrase }
+            }))
+            .tint(palette.primary)
+            if isChangingPassphrase {
+                SecureField("Passphrase", text: $passphrase)
+                    .accessibilityLabel("Passphrase")
+                    .textContentType(.newPassword)
+                SecureField("The same again", text: $repeated)
+                    .accessibilityLabel("The same again")
+                    .textContentType(.newPassword)
+                Button("Save the passphrase", action: savePassphrase)
+                    .fontWeight(.semibold)
+                    .disabled(passphrase.isEmpty || passphrase != repeated)
+            } else if settings.encrypt {
+                Button("Change the passphrase") { isChangingPassphrase = true }
+            }
+        } header: {
+            Text("Encryption")
+        } footer: {
+            Text("Without the passphrase nobody can open the backups, and neither can you. Keep it somewhere outside this phone. Journal for Android opens them, too.")
+        }
+        .listRowBackground(palette.surfaceContainer)
+    }
+
+    private var hasPassphrase: Bool { !KeychainStore.get(.backupPassphrase).isEmpty }
+
+    private func savePassphrase() {
+        Keyboard.close()
+        guard KeychainStore.set(passphrase, for: .backupPassphrase) else {
+            notice = Notice(text: "The passphrase could not be stored in the keychain.", isError: true)
+            return
+        }
+        appState.updateBackupSettings {
+            $0.encrypt = true
+            // The next backup is a new one, even if nothing was written.
+            $0.webDav.lastFingerprint = ""
+            $0.folder.lastFingerprint = ""
+        }
+        isChangingPassphrase = false
+        passphrase = ""
+        repeated = ""
+    }
+
+    private var restore: some View {
+        Section {
+            ForEach(places) { place in
+                if let files = found[place] {
+                    if files.isEmpty {
+                        Text("\(place.label): no backups yet")
+                            .foregroundStyle(palette.onSurfaceVariant)
                     }
+                    ForEach(files) { file in
+                        Button { restoring = Found(place: place, file: file) } label: { row(place, file) }
+                            .swipeActions {
+                                Button { deleting = Found(place: place, file: file) } label: { Label("Delete", systemImage: "trash") }
+                                    .tint(palette.error)
+                            }
+                    }
+                }
+            }
+            if found.isEmpty {
+                Button { look() } label: { Label("Show the backups", systemImage: "clock.arrow.circlepath") }
+            }
+        } header: {
+            Text("Bring a backup back")
+        }
+        .listRowBackground(palette.surfaceContainer)
+        .disabled(isBusy)
+    }
 
-                    if let rs = restoreStatus {
-                        Text(rs)
-                            .font(.caption)
+    private func row(_ place: BackupPlace, _ file: BackupFile) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(file.label)
+                        .foregroundStyle(palette.onSurface)
+                    if BackupNames.isEncrypted(file.name) {
+                        Image(systemName: "lock.fill")
+                            .font(.caption2)
                             .foregroundStyle(palette.primary)
+                            .accessibilityLabel("Encrypted")
                     }
+                }
+                Text(place.label)
+                    .font(.caption)
+                    .foregroundStyle(palette.onSurfaceVariant)
+            }
+            Spacer()
+            Text(JournalFmt.fileSize(file.sizeBytes))
+                .font(.caption)
+                .foregroundStyle(palette.onSurfaceVariant)
+        }
+        .contentShape(Rectangle())
+    }
 
-                    ForEach(backupService.remoteBackups) { item in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(BackupNames.label(for: item.name))
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(palette.onSurface)
-                                    if item.isEncrypted {
-                                        Image(systemName: "lock.fill")
-                                            .font(.caption2)
-                                            .foregroundStyle(palette.primary)
-                                    }
-                                }
-                                Text("\(item.name) • \(JournalFmt.fileSize(item.sizeBytes))")
-                                    .font(.caption2)
-                                    .foregroundStyle(palette.onSurfaceVariant)
-                            }
-                            Spacer()
-                            Button("Restore") {
-                                restorePassphrase = KeychainStore.get(.backupPassphrase)
-                                restoringBackup = item
-                            }
-                            .font(.caption.weight(.semibold))
-                        }
-                        .swipeActions {
-                            Button(role: .destructive) {
-                                Task { await backupService.deleteRemoteBackup(item) }
-                            } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
-                        }
-                    }
+    // MARK: - Setting up
+
+    private func load() {
+        // Coming back to this page must not undo what is being typed.
+        guard address.isEmpty else { return }
+        address = settings.webDav.url
+        user = settings.webDav.user
+        password = KeychainStore.get(.webDavPassword)
+        folder = settings.webDav.folder.isEmpty ? "Journal" : settings.webDav.folder
+    }
+
+    private func connect(trusting: String? = nil) {
+        Keyboard.close()
+        notice = nil
+        var settings = appState.backupSettings
+        let url = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A certificate that was accepted for one server says nothing about another one.
+        settings.webDav.trustedCertSha256 = trusting ?? (url == settings.webDav.url ? settings.webDav.trustedCertSha256 : "")
+        settings.webDav.enabled = true
+        settings.webDav.url = url
+        settings.webDav.user = user.trimmingCharacters(in: .whitespacesAndNewlines)
+        settings.webDav.folder = folder.trimmingCharacters(in: .whitespacesAndNewlines)
+        settings.webDav.lastFingerprint = ""
+        let password = password
+        Task {
+            do {
+                let label = try await backupService.run("Trying the server…") { [backups = backupService.backups, settings] in
+                    let place = try backups.destination(.server, settings: settings, password: password)
+                    try await place.check()
+                    return place.label
                 }
-                .listRowBackground(palette.surfaceContainer)
+                guard KeychainStore.set(password, for: .webDavPassword) else {
+                    notice = Notice(text: "The connection works, but the password could not be stored in the keychain.", isError: true)
+                    return
+                }
+                appState.updateBackupSettings { [settings] in $0.webDav = settings.webDav }
+                found = [:]
+                notice = Notice(text: "Connected. Backups go to \(label).")
+            } catch BackupError.certificate(let reason) {
+                do {
+                    certificate = try await PinnedTls.fetchFingerprint(of: WebDavDestination.parse(url))
+                } catch {
+                    notice = Notice(text: reason, isError: true)
+                }
+            } catch {
+                notice = Notice(text: JournalBackups.reason(error), isError: true)
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(palette.background.ignoresSafeArea())
-        .navigationTitle("Backup")
-        .onAppear { loadFromSettings() }
-        .onDisappear { saveConfig() }
-        .fileImporter(isPresented: $showingFolderPicker, allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result {
-                _ = url.startAccessingSecurityScopedResource()
-                appState.updateBackupSettings { b in
-                    b.folder.path = url.path
-                    b.folder.label = url.lastPathComponent
-                    b.folder.enabled = true
+    }
+
+    private func use(folder result: Result<URL, Error>) {
+        do {
+            let url = try result.get()
+            let bookmark = try FolderDestination.bookmark(for: url)
+            appState.updateBackupSettings {
+                $0.folder.enabled = true
+                $0.folder.bookmark = bookmark
+                $0.folder.path = ""
+                $0.folder.label = url.lastPathComponent
+                $0.folder.lastFingerprint = ""
+            }
+            found = [:]
+            notice = Notice(text: "Backups go to \(url.lastPathComponent).")
+        } catch {
+            notice = Notice(text: "That folder can't be used. \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    // MARK: - Bringing one back
+
+    private func look() {
+        notice = nil
+        Task {
+            do {
+                let places = places
+                let (files, problems) = try await backupService.run("Looking for backups…") { [backups = backupService.backups] () async throws -> ([BackupPlace: [BackupFile]], [String]) in
+                    var files: [BackupPlace: [BackupFile]] = [:]
+                    var problems: [String] = []
+                    for place in places {
+                        do { files[place] = try await backups.list(place) } catch { problems.append("\(place.label): \(JournalBackups.reason(error))") }
+                    }
+                    return (files, problems)
                 }
-                folderEnabled = true
+                found = files
+                if !problems.isEmpty { notice = Notice(text: problems.joined(separator: " "), isError: true) }
+            } catch {
+                notice = Notice(text: JournalBackups.reason(error), isError: true)
             }
         }
-        .alert("Trust self-signed certificate?", isPresented: Binding(
-            get: { backupService.pendingCertFingerprint != nil },
-            set: { if !$0 { backupService.pendingCertFingerprint = nil } }
-        )) {
-            Button("Trust this certificate") {
-                if let fp = backupService.pendingCertFingerprint {
-                    trustedSha = fp
-                    backupService.pendingCertFingerprint = nil
-                    saveConfig()
-                    Task {
-                        await backupService.testWebDav(
-                            url: webDavUrl,
-                            user: webDavUser,
-                            password: webDavPassword,
-                            folder: webDavFolder,
-                            trustedSha: fp
-                        )
-                    }
+    }
+
+    private func bringBack(_ item: Found, _ mode: ImportMode) {
+        notice = nil
+        Task {
+            do {
+                let file = try await backupService.run("Fetching the backup…") { [backups = backupService.backups] in
+                    try await backups.download(item.file, from: item.place)
                 }
+                if let result = await backupService.takeOver(file, mode: mode) { notice = result } else { locked = LockedFile(url: file, mode: mode) }
+            } catch {
+                notice = Notice(text: "Nothing was changed. \(JournalBackups.reason(error))", isError: true)
             }
+        }
+    }
+
+    private func delete(_ item: Found) {
+        Task {
+            do {
+                try await backupService.run("Deleting…") { [backups = backupService.backups] in
+                    try await backups.delete(item.file, from: item.place)
+                }
+                found[item.place]?.removeAll { $0.name == item.file.name }
+            } catch {
+                notice = Notice(text: JournalBackups.reason(error), isError: true)
+            }
+        }
+    }
+}
+
+// MARK: - Shared with the import page
+
+struct NoticeText: View {
+    @Environment(\.journalPalette) private var palette
+    let notice: Notice
+
+    init(_ notice: Notice) { self.notice = notice }
+
+    var body: some View {
+        Text(notice.text)
+            .font(.subheadline)
+            .foregroundStyle(notice.isError ? palette.error : palette.good)
+    }
+}
+
+enum Keyboard {
+    @MainActor static func close() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}
+
+extension View {
+    /// Asks for the passphrase of an encrypted backup until it fits.
+    func passphrasePrompt(_ locked: Binding<LockedFile?>, onDone: @escaping (Notice) -> Void) -> some View {
+        modifier(PassphrasePrompt(locked: locked, onDone: onDone))
+    }
+}
+
+private struct PassphrasePrompt: ViewModifier {
+    @EnvironmentObject var backupService: BackupService
+    @Binding var locked: LockedFile?
+    let onDone: (Notice) -> Void
+    @State private var passphrase = ""
+
+    func body(content: Content) -> some View {
+        content.alert(
+            locked?.wasWrong == true ? "That passphrase doesn't fit" : "This backup is encrypted",
+            isPresented: Binding(get: { locked != nil }, set: { if !$0 { locked = nil } }),
+            presenting: locked
+        ) { file in
+            SecureField("Passphrase", text: $passphrase)
+            Button("Open") { open(file) }
             Button("Cancel", role: .cancel) {
-                backupService.pendingCertFingerprint = nil
+                passphrase = ""
+                try? FileManager.default.removeItem(at: file.url)
             }
-        } message: {
-            Text("The server presented a certificate with SHA-256 fingerprint:\n\n\(backupService.pendingCertFingerprint ?? "")\n\nOnly trust this if it matches your NAS certificate.")
-        }
-        .sheet(item: $restoringBackup) { backup in
-            NavigationStack {
-                Form {
-                    Section("Backup") {
-                        Text(BackupNames.label(for: backup.name))
-                        Text(JournalFmt.fileSize(backup.sizeBytes))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Section("Restore mode") {
-                        Picker("Mode", selection: $restoreMode) {
-                            ForEach(ImportMode.allCases, id: \.self) { m in
-                                Text(m.label).tag(m)
-                            }
-                        }
-                        .pickerStyle(.inline)
-                    }
-                    if backup.isEncrypted {
-                        Section("Passphrase") {
-                            SecureField("Enter backup passphrase", text: $restorePassphrase)
-                        }
-                    }
-                }
-                .navigationTitle("Restore backup")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Button("Cancel") { restoringBackup = nil }
-                    }
-                    ToolbarItem(placement: .navigationBarTrailing) {
-                        Button("Restore") {
-                            let target = backup
-                            restoringBackup = nil
-                            Task {
-                                do {
-                                    let rep = try await backupService.restoreRemoteBackup(
-                                        target,
-                                        passphrase: target.isEncrypted ? restorePassphrase : nil,
-                                        mode: restoreMode
-                                    )
-                                    appState.refresh()
-                                    restoreStatus = "Restored: \(rep.summary)"
-                                } catch {
-                                    restoreStatus = "Restore failed: \(error.localizedDescription)"
-                                }
-                            }
-                        }
-                        .fontWeight(.semibold)
-                    }
-                }
-            }
-            .presentationDetents([.medium])
+        } message: { _ in
+            Text("Enter the passphrase it was made with.")
         }
     }
 
-    private func loadFromSettings() {
-        let b = appState.backupSettings
-        webDavEnabled = b.webDav.enabled
-        webDavUrl = b.webDav.url
-        webDavUser = b.webDav.user
-        webDavPassword = KeychainStore.get(.webDavPassword)
-        webDavFolder = b.webDav.folder.isEmpty ? "Journal" : b.webDav.folder
-        trustedSha = b.webDav.trustedCertSha256
-        folderEnabled = b.folder.enabled
-        encryptBackups = b.encrypt
-        passphrase = KeychainStore.get(.backupPassphrase)
-        includeMedia = b.includeMedia
-        keepLast = b.keepLast
-        autoMode = b.auto
-    }
-
-    private func saveConfig() {
-        KeychainStore.set(webDavPassword, for: .webDavPassword)
-        KeychainStore.set(passphrase, for: .backupPassphrase)
-        appState.updateBackupSettings { b in
-            b.webDav.enabled = webDavEnabled
-            b.webDav.url = webDavUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-            b.webDav.user = webDavUser.trimmingCharacters(in: .whitespacesAndNewlines)
-            b.webDav.folder = webDavFolder.trimmingCharacters(in: .whitespacesAndNewlines)
-            b.webDav.trustedCertSha256 = trustedSha
-            b.folder.enabled = folderEnabled
-            b.encrypt = encryptBackups
-            b.includeMedia = includeMedia
-            b.keepLast = keepLast
-            b.auto = autoMode
+    private func open(_ file: LockedFile) {
+        let typed = passphrase
+        passphrase = ""
+        Task {
+            if let notice = await backupService.takeOver(file.url, mode: file.mode, passphrase: typed) {
+                onDone(notice)
+            } else {
+                // The question that was just answered has to be gone before it can be asked again.
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                locked = LockedFile(url: file.url, mode: file.mode, wasWrong: true)
+            }
         }
     }
 }

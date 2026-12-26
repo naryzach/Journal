@@ -40,13 +40,12 @@ public struct InsightsView: View {
     @Environment(\.journalPalette) private var palette
 
     @State private var range: InsightsRange = .quarter
-    @State private var filteredTarget: FilteredListTarget? = nil
 
     public init() {}
 
     public var body: some View {
         let all = appState.activeEntries
-        let today = EpochDay.today()
+        let today = appState.today
 
         NavigationStack {
             Group {
@@ -64,13 +63,6 @@ public struct InsightsView: View {
             }
             .background(palette.background.ignoresSafeArea())
             .navigationTitle("Insights")
-            .sheet(item: $filteredTarget) { target in
-                NavigationStack {
-                    FilteredEntriesListView(target: target)
-                        .environmentObject(appState)
-                        .journalTheme(appState.settings)
-                }
-            }
         }
     }
 
@@ -78,18 +70,17 @@ public struct InsightsView: View {
         let earliestDay = all.map(\.dayEpoch).min() ?? today
         let fromDay = range.days.map { today - $0 + 1 } ?? earliestDay
         let inRange = all.filter { $0.dayEpoch >= fromDay }
-        let allDays = Set(all.map(\.dayEpoch))
-        let streaks = JournalAnalytics.streaks(days: allDays, today: today)
+        let streaks = appState.once("streaks") { JournalAnalytics.streaks(days: Set(all.map(\.dayEpoch)), today: today) }
         let totalWords = inRange.reduce(0) { $0 + $1.wordCount }
-        let perDay = JournalAnalytics.wordsPerDay(all)
+        let perDay = appState.once("words per day") { JournalAnalytics.wordsPerDay(all) }
         let weekStartIso = appState.settings.effectiveWeekStartIso
         let heatmapWeeks = max(26, min(520, Int(((max(0, today - earliestDay)) + 6) / 7 + 2)))
-        let statsInRange = JournalAnalytics.computeStats(entries: inRange, today: today)
+        let statsInRange = appState.once("insights \(range.rawValue)") { JournalAnalytics.computeStats(entries: inRange, today: today) }
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 // Range chips
-                HStack(spacing: 8) {
+                FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
                     ForEach(InsightsRange.allCases, id: \.self) { r in
                         let sel = range == r
                         Button {
@@ -102,8 +93,10 @@ public struct InsightsView: View {
                                 .background(sel ? palette.primaryContainer : palette.surfaceContainerHigh)
                                 .foregroundStyle(sel ? palette.onPrimaryContainer : palette.onSurfaceVariant)
                                 .clipShape(Capsule())
+                                .contentShape(Capsule().inset(by: -6))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(sel ? .isSelected : [])
                     }
                 }
 
@@ -170,7 +163,7 @@ public struct InsightsView: View {
                                     Text("Average: \(avgMood.label)")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(palette.onSurface)
-                                    Text(String(format: "%.1f out of 5 across %@", avg, JournalFmt.count(rated.count, "rated entry")))
+                                    Text(String(format: "%.1f out of 5 across %@", locale: .current, avg, JournalFmt.count(rated.count, "rated entry")))
                                         .font(.caption)
                                         .foregroundStyle(palette.onSurfaceVariant)
                                 }
@@ -226,8 +219,8 @@ public struct InsightsView: View {
                         let maxC = max(1, top.first?.count ?? 1)
                         VStack(spacing: 4) {
                             ForEach(top, id: \.tag) { item in
-                                Button {
-                                    filteredTarget = .tag(item.tag)
+                                NavigationLink {
+                                    FilteredEntriesListView(target: .tag(item.tag))
                                 } label: {
                                     HBarView(label: "#\(item.tag)", value: item.count, maxVal: maxC, valueText: "\(item.count)", color: palette.tertiary)
                                 }
@@ -246,8 +239,8 @@ public struct InsightsView: View {
                         let maxC = max(1, top.first?.count ?? 1)
                         VStack(spacing: 4) {
                             ForEach(top, id: \.person) { item in
-                                Button {
-                                    filteredTarget = .person(item.person)
+                                NavigationLink {
+                                    FilteredEntriesListView(target: .person(item.person))
                                 } label: {
                                     HBarView(label: item.person, value: item.count, maxVal: maxC, valueText: "\(item.count)", color: palette.primary)
                                 }

@@ -52,6 +52,15 @@ public struct JournalNotebook: Codable, Identifiable, Equatable, Hashable, Senda
         self.sortOrder = sortOrder
         self.createdAt = createdAt
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = c.value(.name, or: "Journal")
+        color = c.value(.color, or: 0xFF3F7D6B)
+        sortOrder = c.value(.sortOrder, or: 0)
+        createdAt = c.value(.createdAt, or: 0)
+    }
 }
 
 // MARK: - Mood
@@ -129,6 +138,28 @@ public struct JournalAttachment: Codable, Identifiable, Equatable, Hashable, Sen
         self.caption = caption
         self.sortOrder = sortOrder
         self.createdAt = createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        fileName = try c.decode(String.self, forKey: .fileName)
+        id = c.value(.id, or: UUID().uuidString)
+        entryId = c.value(.entryId, or: "")
+        kind = c.value(.kind, or: AttachmentKind.photo)
+        mime = c.value(.mime, or: "")
+        sizeBytes = c.value(.sizeBytes, or: 0)
+        durationMs = c.value(.durationMs, or: 0)
+        width = c.value(.width, or: 0)
+        height = c.value(.height, or: 0)
+        caption = c.value(.caption, or: "")
+        sortOrder = c.value(.sortOrder, or: 0)
+        createdAt = c.value(.createdAt, or: 0)
+    }
+
+    /// Names that stay inside the media folder. A name from a backup file could point anywhere.
+    public static func isSafe(fileName: String) -> Bool {
+        !fileName.isEmpty && fileName.count <= 200 && !fileName.hasPrefix(".") &&
+            !fileName.contains("/") && !fileName.contains("\\") && !fileName.contains(":") && !fileName.contains("\0")
     }
 }
 
@@ -209,35 +240,40 @@ public struct JournalEntry: Codable, Identifiable, Equatable, Hashable, Sendable
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        journalId = try c.decode(String.self, forKey: .journalId)
-        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
-        body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
-        createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt) ?? Int64(Date().timeIntervalSince1970 * 1000)
-        zoneId = try c.decodeIfPresent(String.self, forKey: .zoneId) ?? TimeZone.current.identifier
-        dayEpoch = try c.decodeIfPresent(Int64.self, forKey: .dayEpoch) ?? EpochDay.from(millis: createdAt, zoneId: zoneId)
-        hour = try c.decodeIfPresent(Int.self, forKey: .hour) ?? EpochDay.hour(forMillis: createdAt, zoneId: zoneId)
-        updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? createdAt
-        mood = try c.decodeIfPresent(Mood.self, forKey: .mood) ?? .none
-        starred = try c.decodeIfPresent(Bool.self, forKey: .starred) ?? false
-        wordCount = try c.decodeIfPresent(Int.self, forKey: .wordCount) ?? Self.calculateWordCount(title: title, body: body)
-        placeName = try c.decodeIfPresent(String.self, forKey: .placeName) ?? ""
-        latitude = try c.decodeIfPresent(Double.self, forKey: .latitude)
-        longitude = try c.decodeIfPresent(Double.self, forKey: .longitude)
-        weather = try c.decodeIfPresent(String.self, forKey: .weather) ?? ""
-        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
-        people = try c.decodeIfPresent([String].self, forKey: .people) ?? []
-        deletedAt = try c.decodeIfPresent(Int64.self, forKey: .deletedAt)
+        journalId = c.value(.journalId, or: "")
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let created = EpochDay.sane(millis: c.value(.createdAt, or: now))
+        let zone: String = c.value(.zoneId, or: TimeZone.current.identifier)
+        let day: Int64 = c.value(.dayEpoch, or: Int64.max)
+        let hourThen: Int = c.value(.hour, or: -1)
+        let heading: String = c.value(.title, or: "")
+        let text: String = c.value(.body, or: "")
+        title = heading
+        body = text
+        createdAt = created
+        zoneId = zone
+        dayEpoch = EpochDay.isSane(day) ? day : EpochDay.from(millis: created, zoneId: zone)
+        hour = (0...23).contains(hourThen) ? hourThen : EpochDay.hour(forMillis: created, zoneId: zone)
+        updatedAt = c.value(.updatedAt, or: created)
+        mood = c.value(.mood, or: Mood.none)
+        starred = c.value(.starred, or: false)
+        wordCount = c.value(.wordCount, or: JournalEntry.calculateWordCount(title: heading, body: text))
+        placeName = c.value(.placeName, or: "")
+        latitude = c.optional(.latitude)
+        longitude = c.optional(.longitude)
+        weather = c.value(.weather, or: "")
+        tags = c.value(.tags, or: [])
+        people = c.value(.people, or: [])
+        deletedAt = c.optional(.deletedAt)
 
-        let entryId = id
-        let created = createdAt
-        if let decoded = try c.decodeIfPresent([JournalAttachment].self, forKey: .attachments) {
-            attachments = decoded
-        } else if let legacyPhotos = try c.decodeIfPresent([String].self, forKey: .photoFileNames) {
-            attachments = legacyPhotos.enumerated().map { idx, name in
-                JournalAttachment(entryId: entryId, kind: .photo, fileName: name, sortOrder: idx, createdAt: created)
-            }
+        if let listed = c.optional(.attachments, as: Lossy<JournalAttachment>.self) {
+            attachments = listed.elements
         } else {
-            attachments = []
+            let entryId = id
+            let names: [String] = c.value(.photoFileNames, or: [])
+            attachments = names.enumerated().map { index, name in
+                JournalAttachment(entryId: entryId, kind: .photo, fileName: name, sortOrder: index, createdAt: created)
+            }
         }
     }
 
@@ -377,21 +413,21 @@ public struct Habit: Codable, Identifiable, Equatable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        name = try c.decode(String.self, forKey: .name)
-        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
-        color = try c.decodeIfPresent(Int64.self, forKey: .color) ?? 0xFF2E7D32
-        icon = try c.decodeIfPresent(String.self, forKey: .icon) ?? "✓"
-        type = try c.decodeIfPresent(HabitType.self, forKey: .type) ?? .yesNo
-        targetValue = try c.decodeIfPresent(Double.self, forKey: .targetValue) ?? 1.0
-        unit = try c.decodeIfPresent(String.self, forKey: .unit) ?? ""
-        frequencyType = try c.decodeIfPresent(FrequencyType.self, forKey: .frequencyType) ?? .everyDay
-        daysOfWeek = try c.decodeIfPresent(Int.self, forKey: .daysOfWeek) ?? 127
-        targetDaysPerWeek = try c.decodeIfPresent(Int.self, forKey: .targetDaysPerWeek) ?? 7
-        reminderTime = try c.decodeIfPresent(String.self, forKey: .reminderTime)
-        archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
-        sortOrder = try c.decodeIfPresent(Int.self, forKey: .sortOrder) ?? 0
-        createdAt = try c.decodeIfPresent(Int64.self, forKey: .createdAt) ?? Int64(Date().timeIntervalSince1970 * 1000)
-        journalLinked = try c.decodeIfPresent(Bool.self, forKey: .journalLinked) ?? false
+        name = c.value(.name, or: "Habit")
+        description = c.value(.description, or: "")
+        color = c.value(.color, or: 0xFF2E7D32)
+        icon = c.value(.icon, or: "✓")
+        type = c.value(.type, or: HabitType.yesNo)
+        targetValue = c.value(.targetValue, or: 1.0)
+        unit = c.value(.unit, or: "")
+        frequencyType = c.value(.frequencyType, or: FrequencyType.everyDay)
+        daysOfWeek = c.value(.daysOfWeek, or: 127)
+        targetDaysPerWeek = c.value(.targetDaysPerWeek, or: 7)
+        reminderTime = c.optional(.reminderTime)
+        archived = c.value(.archived, or: false)
+        sortOrder = c.value(.sortOrder, or: 0)
+        createdAt = c.value(.createdAt, or: 0)
+        journalLinked = c.value(.journalLinked, or: false)
     }
 }
 
@@ -428,10 +464,13 @@ public struct HabitRecord: Codable, Identifiable, Equatable, Hashable, Sendable 
         let c = try decoder.container(keyedBy: CodingKeys.self)
         habitId = try c.decode(String.self, forKey: .habitId)
         dayEpoch = try c.decode(Int64.self, forKey: .dayEpoch)
-        value = try c.decodeIfPresent(Double.self, forKey: .value) ?? 1.0
-        completed = try c.decodeIfPresent(Bool.self, forKey: .completed) ?? true
-        notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
-        updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? Int64(Date().timeIntervalSince1970 * 1000)
+        guard EpochDay.isSane(dayEpoch) else {
+            throw DecodingError.dataCorruptedError(forKey: .dayEpoch, in: c, debugDescription: "No such day")
+        }
+        value = c.value(.value, or: 1.0)
+        completed = c.value(.completed, or: true)
+        notes = c.value(.notes, or: "")
+        updatedAt = c.value(.updatedAt, or: 0)
     }
 }
 
@@ -471,12 +510,12 @@ public struct JournalTemplate: Codable, Identifiable, Equatable, Hashable, Senda
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        name = try c.decode(String.self, forKey: .name)
-        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
-        body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
-        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
-        sortOrder = try c.decodeIfPresent(Int.self, forKey: .sortOrder) ?? 0
-        builtIn = try c.decodeIfPresent(Bool.self, forKey: .builtIn) ?? false
+        name = c.value(.name, or: "Template")
+        title = c.value(.title, or: "")
+        body = c.value(.body, or: "")
+        tags = c.value(.tags, or: [])
+        sortOrder = c.value(.sortOrder, or: 0)
+        builtIn = c.value(.builtIn, or: false)
     }
 }
 
@@ -706,6 +745,27 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     public init() {}
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        theme = c.value(.theme, or: ThemeMode.system)
+        textSize = c.value(.textSize, or: TextSize.normal)
+        serif = c.value(.serif, or: true)
+        defaultJournalId = c.value(.defaultJournalId, or: "")
+        weekStart = min(max(c.value(.weekStart, or: 0), 0), 7)
+        showPrompts = c.value(.showPrompts, or: true)
+        weatherLookup = c.value(.weatherLookup, or: false)
+        lockMode = c.value(.lockMode, or: LockMode.off)
+        lockBiometric = c.value(.lockBiometric, or: true)
+        lockTimeout = c.value(.lockTimeout, or: LockTimeout.oneMin)
+        secureScreen = c.value(.secureScreen, or: false)
+        reminderEnabled = c.value(.reminderEnabled, or: false)
+        reminderHour = min(max(c.value(.reminderHour, or: 20), 0), 23)
+        reminderMinute = min(max(c.value(.reminderMinute, or: 0), 0), 59)
+        reminderDays = c.value(.reminderDays, or: 127)
+        reminderSkipIfWritten = c.value(.reminderSkipIfWritten, or: true)
+        backupNudgeDismissed = c.value(.backupNudgeDismissed, or: false)
+    }
+
     /// Effective week start day as ISO weekday (1 = Monday ... 7 = Sunday).
     public var effectiveWeekStartIso: Int {
         if (1...7).contains(weekStart) { return weekStart }
@@ -719,12 +779,29 @@ public struct FolderTarget: Codable, Equatable, Sendable {
     public var enabled: Bool = false
     public var path: String = ""
     public var label: String = ""
+    /// What the phone needs to open the folder again after a restart. The path alone is not enough outside the app.
+    public var bookmark: Data? = nil
     public var lastAt: Int64 = 0
     public var lastOk: Bool = true
     public var lastMessage: String = ""
+    /// What was in the last backup that worked, to see whether anything is new.
+    public var lastFingerprint: String = ""
 
     public init() {}
-    public var isConfigured: Bool { !path.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = c.value(.enabled, or: false)
+        path = c.value(.path, or: "")
+        label = c.value(.label, or: "")
+        bookmark = c.optional(.bookmark)
+        lastAt = c.value(.lastAt, or: 0)
+        lastOk = c.value(.lastOk, or: true)
+        lastMessage = c.value(.lastMessage, or: "")
+        lastFingerprint = c.value(.lastFingerprint, or: "")
+    }
+
+    public var isConfigured: Bool { bookmark != nil || !path.trimmingCharacters(in: .whitespaces).isEmpty }
     public var isActive: Bool { enabled && isConfigured }
 }
 
@@ -738,8 +815,24 @@ public struct WebDavTarget: Codable, Equatable, Sendable {
     public var lastAt: Int64 = 0
     public var lastOk: Bool = true
     public var lastMessage: String = ""
+    /// What was in the last backup that worked, to see whether anything is new.
+    public var lastFingerprint: String = ""
 
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = c.value(.enabled, or: false)
+        url = c.value(.url, or: "")
+        user = c.value(.user, or: "")
+        folder = c.value(.folder, or: "Journal")
+        trustedCertSha256 = c.value(.trustedCertSha256, or: "")
+        lastAt = c.value(.lastAt, or: 0)
+        lastOk = c.value(.lastOk, or: true)
+        lastMessage = c.value(.lastMessage, or: "")
+        lastFingerprint = c.value(.lastFingerprint, or: "")
+    }
+
     public var isConfigured: Bool { !url.trimmingCharacters(in: .whitespaces).isEmpty }
     public var isActive: Bool { enabled && isConfigured }
 }
@@ -754,6 +847,18 @@ public struct BackupSettings: Codable, Equatable, Sendable {
     public var encrypt: Bool = false
 
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        folder = c.value(.folder, or: FolderTarget())
+        webDav = c.value(.webDav, or: WebDavTarget())
+        auto = c.value(.auto, or: AutoBackup.off)
+        wifiOnly = c.value(.wifiOnly, or: true)
+        keepLast = min(max(c.value(.keepLast, or: 7), 1), 365)
+        includeMedia = c.value(.includeMedia, or: true)
+        encrypt = c.value(.encrypt, or: false)
+    }
+
     public var anyActive: Bool { folder.isActive || webDav.isActive }
 
     public var summaryDescription: String {

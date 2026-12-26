@@ -94,34 +94,31 @@ public enum JournalHabit {
         let todayDone = completedDays.contains(todayEpoch)
         let checkDay = (todayDone || !todayScheduled) ? todayEpoch : todayEpoch - 1
 
+        // Without a single day to do it on there is nothing to count, and the search below would never end.
+        guard habit.frequencyType != .specificDays || habit.daysOfWeek & 127 != 0 else { return (0, 0) }
+
         var currentStreak = 0
-        for offset in 0...365 {
-            let d = checkDay - Int64(offset)
-            if !isScheduledOn(habit, dayEpoch: d) { continue }
-            if completedDays.contains(d) {
+        var d = checkDay
+        while true {
+            if isScheduledOn(habit, dayEpoch: d) {
+                guard completedDays.contains(d) else { break }
                 currentStreak += 1
-            } else {
-                break
             }
+            d -= 1
         }
 
+        // From one check-off to the next: the streak goes on when no day in between was missed.
         var bestStreak = 0
         var running = 0
-        let sorted = completedDays.sorted()
-        if let minDay = sorted.first, let lastDay = sorted.last {
-            let maxDay = max(todayEpoch, lastDay)
-            var d = minDay
-            while d <= maxDay {
-                if isScheduledOn(habit, dayEpoch: d) {
-                    if completedDays.contains(d) {
-                        running += 1
-                        if running > bestStreak { bestStreak = running }
-                    } else {
-                        running = 0
-                    }
-                }
-                d += 1
+        var last: Int64?
+        for day in completedDays.sorted() where isScheduledOn(habit, dayEpoch: day) {
+            if let last, day - last <= 7, !((last + 1)..<day).contains(where: { isScheduledOn(habit, dayEpoch: $0) }) {
+                running += 1
+            } else {
+                running = 1
             }
+            bestStreak = max(bestStreak, running)
+            last = day
         }
 
         return (currentStreak, max(bestStreak, currentStreak))

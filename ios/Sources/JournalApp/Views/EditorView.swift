@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import UIKit
 import PhotosUI
 #if canImport(JournalKit)
@@ -20,6 +21,7 @@ public struct EditorView: View {
     @Environment(\.journalPalette) private var palette
     @Environment(\.writingStyle) private var writing
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     let request: EditorLaunchRequest
 
@@ -65,6 +67,11 @@ public struct EditorView: View {
     @State private var showingPhotoPicker = false
     @State private var locating = false
     @State private var transientAlert: String? = nil
+    /// Photos that are still being read. The editor waits for them before it closes.
+    @State private var importTask: Task<Void, Never>? = nil
+    @State private var isAddingPhotos = false
+    @State private var isClosing = false
+    @State private var hasAppeared = false
 
     @StateObject private var voiceRecorder = VoiceRecorderController()
     @State private var locationFetcher = LocationWeatherFetcher()
@@ -153,7 +160,7 @@ public struct EditorView: View {
     public var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                ScrollViewReader { scrollProxy in
+                Group {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 10) {
                             // Journal, Date, Time chips (back-dating!)
@@ -166,10 +173,15 @@ public struct EditorView: View {
                             }
 
                             // Title field
-                            TextField("Title", text: $title)
+                            TextField("Title", text: $title, axis: .vertical)
+                                .accessibilityLabel("Title")
                                 .font(writing.font(size: 26, weight: .bold))
                                 .foregroundStyle(palette.onSurface)
-                                .onChange(of: title) { _ in markDirty() }
+                                .onChange(of: title) { typed in
+                                    // The title is one paragraph.
+                                    if typed.contains("\n") { title = typed.replacingOccurrences(of: "\n", with: "") }
+                                    markDirty()
+                                }
 
                             // Cursor-aware Markdown Body Editor
                             CursorAwareTextView(
@@ -182,15 +194,8 @@ public struct EditorView: View {
                                 placeholderColor: UIColor(palette.outline.opacity(0.7)),
                                 onTextEdited: { oldText, newText, newSelection in
                                     handleBodyEdited(oldText: oldText, newText: newText, newSelection: newSelection)
-                                    // Keep cursor comfortably above toolbar/keyboard
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                                        withAnimation(.easeOut(duration: 0.15)) {
-                                            scrollProxy.scrollTo("editor-cursor-spacer", anchor: .bottom)
-                                        }
-                                    }
                                 }
                             )
-                            .frame(minHeight: 220)
 
                             // Photos preview strip
                             let photos = attachments.filter { $0.kind == .photo }
@@ -206,14 +211,26 @@ public struct EditorView: View {
                                                     Image(systemName: "xmark")
                                                         .font(.system(size: 10, weight: .bold))
                                                         .foregroundStyle(.white)
-                                                        .frame(width: 22, height: 22)
+                                                        .frame(width: 24, height: 24)
                                                         .background(Color.black.opacity(0.6))
                                                         .clipShape(Circle())
+                                                        .frame(width: 44, height: 44, alignment: .topTrailing)
+                                                        .contentShape(Rectangle())
                                                 }
                                                 .padding(4)
+                                                .accessibilityLabel("Remove the photo")
                                             }
                                         }
                                     }
+                                }
+                            }
+
+                            if isAddingPhotos {
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                    Text("Adding photos…")
+                                        .font(.subheadline)
+                                        .foregroundStyle(palette.onSurfaceVariant)
                                 }
                             }
 
@@ -258,17 +275,25 @@ public struct EditorView: View {
                                         .clipShape(Capsule())
                                     }
                                     .buttonStyle(.plain)
+                                    .accessibilityLabel("Remove the place, \(placeName)")
                                 }
                                 if !weather.isEmpty {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "sun.max").font(.caption2)
-                                        Text(weather).font(.caption.weight(.medium))
+                                    Button {
+                                        weather = ""; markDirty()
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "sun.max").font(.caption2)
+                                            Text(weather).font(.caption.weight(.medium))
+                                            Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(palette.surfaceContainerHigh)
+                                        .foregroundStyle(palette.onSurfaceVariant)
+                                        .clipShape(Capsule())
                                     }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(palette.surfaceContainerHigh)
-                                    .foregroundStyle(palette.onSurfaceVariant)
-                                    .clipShape(Capsule())
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Remove the weather, \(weather)")
                                 }
 
                                 ForEach(people, id: \.self) { p in
@@ -298,10 +323,7 @@ public struct EditorView: View {
                                 .foregroundStyle(palette.outline)
                                 .padding(.top, 6)
 
-                            // Extra bottom breathing room so typed lines never slip under keyboard/toolbar
-                            Color.clear
-                                .frame(height: 110)
-                                .id("editor-cursor-spacer")
+                            Color.clear.frame(height: 40)
                         }
                         .padding(.horizontal, 20)
                         .padding(.top, 8)
@@ -321,6 +343,8 @@ public struct EditorView: View {
                     } label: {
                         Image(systemName: "chevron.left")
                     }
+                    .accessibilityLabel("Back")
+                    .disabled(isClosing)
                 }
                 ToolbarItem(placement: .principal) {
                     Text(statusText)
@@ -332,9 +356,11 @@ public struct EditorView: View {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     if canUndo {
                         Button { performUndo() } label: { Image(systemName: "arrow.uturn.backward") }
+                            .accessibilityLabel("Undo")
                     }
                     if canRedo {
                         Button { performRedo() } label: { Image(systemName: "arrow.uturn.forward") }
+                            .accessibilityLabel("Redo")
                     }
                     Button {
                         starred.toggle()
@@ -343,6 +369,7 @@ public struct EditorView: View {
                         Image(systemName: starred ? "star.fill" : "star")
                             .foregroundStyle(starred ? palette.tertiary : palette.onSurfaceVariant)
                     }
+                    .accessibilityLabel(starred ? "Remove from favorites" : "Add to favorites")
                     Button {
                         saveAndClose()
                     } label: {
@@ -350,6 +377,8 @@ public struct EditorView: View {
                             .fontWeight(.semibold)
                             .foregroundStyle(palette.primary)
                     }
+                    .accessibilityLabel("Done")
+                    .disabled(isClosing)
                     Menu {
                         Button(role: .destructive) {
                             confirmingDelete = true
@@ -358,32 +387,33 @@ public struct EditorView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
+                            .accessibilityLabel("More")
                     }
                 }
             }
             .onAppear {
+                // It also appears again when the photo picker closes.
+                guard !hasAppeared else { return }
+                hasAppeared = true
                 undoStack.reset(bodyText)
                 syncUndoFlags()
                 if journalId.isEmpty || !appState.notebooks.contains(where: { $0.id == journalId }) {
                     journalId = appState.defaultJournalId
                 }
             }
-            .onDisappear {
-                autosaveTask?.cancel()
-                if voiceRecorder.isRecording { voiceRecorder.cancel() }
+            .onChange(of: scenePhase) { phase in
+                // iOS may end the app at any time once it is off the screen.
+                if phase == .background { keepEverything() }
             }
             .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItems, maxSelectionCount: 10, matching: .images)
             .onChange(of: selectedPhotoItems) { items in
                 guard !items.isEmpty else { return }
-                Task {
-                    await importPickedPhotos(items)
-                    selectedPhotoItems = []
-                }
+                selectedPhotoItems = []
+                addPhotos(items.map { item in { try? await item.loadTransferable(type: Data.self) } })
             }
-            .sheet(isPresented: $showingCamera) {
-                CameraImagePicker { data in
-                    attachPhotoData(data)
-                }
+            .fullScreenCover(isPresented: $showingCamera) {
+                CameraImagePicker { data in addPhotos([{ data }]) }
+                    .ignoresSafeArea()
             }
             .sheet(isPresented: $showingDatePicker) {
                 DatePickerSheetView(millis: $createdAt, zoneId: zoneId, mode: .date) { markDirty() }
@@ -443,9 +473,8 @@ public struct EditorView: View {
                 .journalTheme(appState.settings)
             }
             .sheet(isPresented: $showingRecordDialog) {
-                VoiceRecordSheetView(recorder: voiceRecorder) { data, duration in
-                    attachAudioData(data, durationMs: duration)
-                    showingRecordDialog = false
+                VoiceRecordSheetView(recorder: voiceRecorder) {
+                    keepVoiceNote()
                 } onCancel: {
                     voiceRecorder.cancel()
                     showingRecordDialog = false
@@ -455,6 +484,8 @@ public struct EditorView: View {
             .alert("Delete this entry?", isPresented: $confirmingDelete) {
                 Button("Delete", role: .destructive) {
                     autosaveTask?.cancel()
+                    importTask?.cancel()
+                    isClosing = true
                     if persisted {
                         appState.trashEntries(ids: [entryId])
                     } else {
@@ -466,7 +497,7 @@ public struct EditorView: View {
             } message: {
                 Text("It moves to the trash, where it stays for 30 days.")
             }
-            .alert("Notice", isPresented: Binding(get: { transientAlert != nil }, set: { if !$0 { transientAlert = nil } })) {
+            .alert("That didn't work", isPresented: Binding(get: { transientAlert != nil }, set: { if !$0 { transientAlert = nil } })) {
                 Button("OK") { transientAlert = nil }
             } message: {
                 Text(transientAlert ?? "")
@@ -498,6 +529,8 @@ public struct EditorView: View {
             .padding(.vertical, 6)
             .background(palette.surfaceContainerHigh)
             .clipShape(Capsule())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Journal, \(nb?.name ?? "")")
         }
         .disabled(appState.notebooks.count <= 1)
     }
@@ -505,6 +538,7 @@ public struct EditorView: View {
     private var dateChip: some View {
         Button { showingDatePicker = true } label: {
             Text(JournalFmt.date(createdAt, zoneId: zoneId))
+                .accessibilityLabel("Date, \(JournalFmt.date(createdAt, zoneId: zoneId))")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(palette.onSurface)
                 .padding(.horizontal, 10)
@@ -518,6 +552,7 @@ public struct EditorView: View {
     private var timeChip: some View {
         Button { showingTimePicker = true } label: {
             Text(JournalFmt.time(createdAt, zoneId: zoneId))
+                .accessibilityLabel("Time, \(JournalFmt.time(createdAt, zoneId: zoneId))")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(palette.onSurface)
                 .padding(.horizontal, 10)
@@ -537,23 +572,22 @@ public struct EditorView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
                     toolButton("photo.on.rectangle.angled", "Add photos") {
-                        appState.lockManager.expectExternalScreen()
                         showingPhotoPicker = true
                     }
-                    toolButton("camera", "Take photo") {
-                        appState.lockManager.expectExternalScreen()
-                        showingCamera = true
+                    if CameraImagePicker.isAvailable {
+                        toolButton("camera", "Take photo") { openCamera() }
                     }
                     toolButton("mic", "Voice note") {
                         showingRecordDialog = true
-                        voiceRecorder.startRecording()
+                        voiceRecorder.start()
                     }
                     toolButton("face.smiling", "Mood") { showingMoodPicker = true }
                     toolButton("person", "People") { showingPeopleDialog = true }
                     toolButton("tag", "Tags") { showingTagsDialog = true }
                     if locating {
                         ProgressView()
-                            .frame(width: 40, height: 38)
+                            .frame(width: 44, height: 44)
+                            .accessibilityLabel("Looking for your location")
                     } else {
                         toolButton("location", "Location") { fetchLocation() }
                     }
@@ -590,7 +624,8 @@ public struct EditorView: View {
             Image(systemName: icon)
                 .font(.system(size: 17))
                 .foregroundStyle(palette.onSurfaceVariant)
-                .frame(width: 40, height: 38)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -688,8 +723,10 @@ public struct EditorView: View {
     }
 
     private func persistNow() {
+        guard saveStatus == .dirty, !isClosing else { return }
         let draft = buildEntry()
-        if (draft.isBlank || !userChanged) && !persisted {
+        // An entry that became empty is only thrown away when the editor closes: the user may be about to write it anew.
+        if draft.isBlank {
             saveStatus = .idle
             return
         }
@@ -698,69 +735,85 @@ public struct EditorView: View {
         saveStatus = .saved
     }
 
-    private func saveAndClose() {
+    private func keepEverything() {
+        if voiceRecorder.state != .idle { keepVoiceNote() }
         autosaveTask?.cancel()
-        if voiceRecorder.isRecording { voiceRecorder.cancel() }
-        if userChanged {
-            let draft = buildEntry()
-            if draft.isBlank {
-                if persisted {
-                    if isExisting { appState.trashEntries(ids: [entryId]) }
-                    else { appState.permanentlyDeleteEntries(ids: [entryId]) }
+        persistNow()
+        appState.repository.flush()
+    }
+
+    private func saveAndClose() {
+        guard !isClosing else { return }
+        Task {
+            // Photos that were just picked belong to the entry.
+            await importTask?.value
+            guard !isClosing else { return }
+            isClosing = true
+            autosaveTask?.cancel()
+            if userChanged {
+                let draft = buildEntry()
+                if draft.isBlank {
+                    if persisted {
+                        if isExisting { appState.trashEntries(ids: [entryId]) }
+                        else { appState.permanentlyDeleteEntries(ids: [entryId]) }
+                    }
+                } else {
+                    appState.saveEntry(draft)
+                    persisted = true
                 }
-            } else {
-                appState.saveEntry(draft)
-                persisted = true
             }
+            dismiss()
         }
-        dismiss()
     }
 
     // MARK: - Attachments, Templates, Location
 
-    private func importPickedPhotos(_ items: [PhotosPickerItem]) async {
-        for item in items {
-            if let data = try? await item.loadTransferable(type: Data.self) {
-                let finalData: Data
-                if let img = UIImage(data: data), let compressed = ImageCompressor.compress(img) {
-                    finalData = compressed
-                } else {
-                    finalData = data
+    private func openCamera() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .denied, .restricted: transientAlert = "Journal may not use the camera. You can change that in the Settings of your iPhone."
+        default: showingCamera = true
+        }
+    }
+
+    /// One after the other, so that they keep their order and only one is in memory.
+    private func addPhotos(_ photos: [() async -> Data?]) {
+        let before = importTask
+        isAddingPhotos = true
+        importTask = Task {
+            await before?.value
+            var failed = 0
+            for photo in photos where !Task.isCancelled {
+                guard let original = await photo(), let data = await PhotoLoader.compress(original), !Task.isCancelled,
+                      let fileName = try? appState.repository.saveMedia(data: data, fileExtension: "jpg") else {
+                    failed += 1
+                    continue
                 }
-                attachPhotoData(finalData)
+                attachments.append(JournalAttachment(
+                    entryId: entryId, kind: .photo, fileName: fileName, mime: "image/jpeg",
+                    sizeBytes: Int64(data.count), sortOrder: (attachments.map(\.sortOrder).max() ?? -1) + 1
+                ))
+                markDirty()
+            }
+            isAddingPhotos = false
+            if failed > 0, !Task.isCancelled {
+                transientAlert = failed == 1 ? "One photo could not be added." : "\(failed) photos could not be added."
             }
         }
     }
 
-    private func attachPhotoData(_ data: Data) {
-        if let fileName = try? appState.repository.saveMedia(data: data, fileExtension: "jpg") {
-            let att = JournalAttachment(
-                entryId: entryId,
-                kind: .photo,
-                fileName: fileName,
-                mime: "image/jpeg",
-                sizeBytes: Int64(data.count),
-                sortOrder: attachments.count
-            )
-            attachments.append(att)
-            markDirty()
+    private func keepVoiceNote() {
+        showingRecordDialog = false
+        guard let note = voiceRecorder.take() else { return }
+        let size = ((try? FileManager.default.attributesOfItem(atPath: note.file.path))?[.size] as? NSNumber)?.int64Value ?? 0
+        guard let fileName = try? appState.repository.saveMedia(movingFrom: note.file, fileExtension: "m4a") else {
+            transientAlert = "The voice note could not be saved. Is there free space on your iPhone?"
+            return
         }
-    }
-
-    private func attachAudioData(_ data: Data, durationMs: Int64) {
-        if let fileName = try? appState.repository.saveMedia(data: data, fileExtension: "m4a") {
-            let att = JournalAttachment(
-                entryId: entryId,
-                kind: .audio,
-                fileName: fileName,
-                mime: "audio/mp4",
-                sizeBytes: Int64(data.count),
-                durationMs: durationMs,
-                sortOrder: attachments.count
-            )
-            attachments.append(att)
-            markDirty()
-        }
+        attachments.append(JournalAttachment(
+            entryId: entryId, kind: .audio, fileName: fileName, mime: "audio/mp4", sizeBytes: size,
+            durationMs: note.durationMs, sortOrder: (attachments.map(\.sortOrder).max() ?? -1) + 1
+        ))
+        markDirty()
     }
 
     private func removeAttachment(_ att: JournalAttachment) {
@@ -789,6 +842,7 @@ public struct EditorView: View {
     }
 
     private func fetchLocation() {
+        guard !locating else { return }
         locating = true
         Task {
             defer { locating = false }
@@ -821,7 +875,7 @@ private struct CursorAwareTextView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> UITextView {
-        let tv = SelfSizingTextView()
+        let tv = UITextView()
         tv.isScrollEnabled = false
         tv.backgroundColor = .clear
         tv.font = font
@@ -838,6 +892,7 @@ private struct CursorAwareTextView: UIViewRepresentable {
         ph.text = placeholder
         ph.font = font
         ph.textColor = placeholderColor
+        ph.isAccessibilityElement = false
         ph.translatesAutoresizingMaskIntoConstraints = false
         tv.addSubview(ph)
         NSLayoutConstraint.activate([
@@ -847,7 +902,15 @@ private struct CursorAwareTextView: UIViewRepresentable {
         context.coordinator.placeholderLabel = ph
         tv.text = text
         ph.isHidden = !text.isEmpty
+        tv.accessibilityLabel = "Text of the entry"
+        context.coordinator.followKeyboard(tv)
         return tv
+    }
+
+    /// As high as the text: the page around it scrolls.
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width > 0, width.isFinite else { return nil }
+        return CGSize(width: width, height: max(220, uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height))
     }
 
     func updateUIView(_ tv: UITextView, context: Context) {
@@ -858,11 +921,14 @@ private struct CursorAwareTextView: UIViewRepresentable {
         context.coordinator.placeholderLabel?.font = font
         context.coordinator.placeholderLabel?.textColor = placeholderColor
 
+        // A Japanese word that isn't finished yet, for example. Any change from here would break it off.
+        guard tv.markedTextRange == nil else { return }
         if tv.text != text {
             context.coordinator.isProgrammaticUpdate = true
             tv.text = text
             context.coordinator.isProgrammaticUpdate = false
         }
+        context.coordinator.lastText = text
         let clampedLoc = max(0, min(selection.location, (tv.text as NSString).length))
         let clampedLen = max(0, min(selection.length, (tv.text as NSString).length - clampedLoc))
         let targetRange = NSRange(location: clampedLoc, length: clampedLen)
@@ -870,9 +936,9 @@ private struct CursorAwareTextView: UIViewRepresentable {
             context.coordinator.isProgrammaticUpdate = true
             tv.selectedRange = targetRange
             context.coordinator.isProgrammaticUpdate = false
+            context.coordinator.showCaret(tv)
         }
         context.coordinator.placeholderLabel?.isHidden = !tv.text.isEmpty
-        tv.invalidateIntrinsicContentSize()
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
@@ -880,6 +946,7 @@ private struct CursorAwareTextView: UIViewRepresentable {
         var placeholderLabel: UILabel?
         var isProgrammaticUpdate = false
         var lastText: String
+        private var keyboard: NSObjectProtocol?
 
         init(_ parent: CursorAwareTextView) {
             self.parent = parent
@@ -894,8 +961,29 @@ private struct CursorAwareTextView: UIViewRepresentable {
             lastText = current
             let sel = textView.selectedRange
             parent.onTextEdited(old, current, sel)
-            lastText = parent.text
-            textView.invalidateIntrinsicContentSize()
+            showCaret(textView)
+        }
+
+        func followKeyboard(_ textView: UITextView) {
+            keyboard = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { [weak self, weak textView] _ in
+                if let textView, textView.isFirstResponder { self?.showCaret(textView) }
+            }
+        }
+
+        deinit { if let keyboard { NotificationCenter.default.removeObserver(keyboard) } }
+
+        /// Scrolls the page around the text just so far that the line that is being written can be seen.
+        func showCaret(_ textView: UITextView) {
+            DispatchQueue.main.async { [weak textView] in
+                guard let textView, textView.isFirstResponder, let end = textView.selectedTextRange?.end else { return }
+                var parent = textView.superview
+                while let view = parent, !(view is UIScrollView) { parent = view.superview }
+                guard let page = parent as? UIScrollView else { return }
+                page.layoutIfNeeded()
+                let caret = textView.caretRect(for: end)
+                guard caret.minY.isFinite, caret.maxY.isFinite else { return }
+                page.scrollRectToVisible(textView.convert(caret, to: page).insetBy(dx: 0, dy: -20), animated: false)
+            }
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
@@ -907,19 +995,6 @@ private struct CursorAwareTextView: UIViewRepresentable {
                 }
             }
         }
-    }
-}
-
-private final class SelfSizingTextView: UITextView {
-    override var intrinsicContentSize: CGSize {
-        let width = bounds.width > 0 ? bounds.width : UIScreen.main.bounds.width - 40
-        let fitting = sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: UIView.noIntrinsicMetric, height: max(220, fitting.height))
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        invalidateIntrinsicContentSize()
     }
 }
 
@@ -945,7 +1020,7 @@ private struct DatePickerSheetView: View {
 
     var body: some View {
         NavigationStack {
-            VStack {
+            ScrollView {
                 if mode == .date {
                     DatePicker("Date", selection: $picked, displayedComponents: .date)
                         .datePickerStyle(.graphical)
@@ -956,8 +1031,9 @@ private struct DatePickerSheetView: View {
                         .labelsHidden()
                         .padding()
                 }
-                Spacer()
             }
+            // The entry keeps the time zone it was written in.
+            .environment(\.timeZone, EpochDay.timeZone(for: zoneId))
             .background(palette.background.ignoresSafeArea())
             .navigationTitle(mode == .date ? "Entry date" : "Entry time")
             .navigationBarTitleDisplayMode(.inline)
@@ -983,7 +1059,7 @@ private struct DatePickerSheetView: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents(mode == .date ? [.height(520), .large] : [.medium])
     }
 }
 
@@ -1051,6 +1127,7 @@ private struct ChipInputSheetView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
                         TextField(placeholder, text: $input)
+                            .accessibilityLabel(placeholder)
                             .textInputAutocapitalization(isTag ? .never : .words)
                             .submitLabel(.done)
                             .onSubmit { addFromInput() }
@@ -1221,7 +1298,7 @@ private struct PromptPickerSheetView: View {
 private struct VoiceRecordSheetView: View {
     @Environment(\.journalPalette) private var palette
     @ObservedObject var recorder: VoiceRecorderController
-    let onStop: (Data, Int64) -> Void
+    let onKeep: () -> Void
     let onCancel: () -> Void
 
     var body: some View {
@@ -1231,47 +1308,47 @@ private struct VoiceRecordSheetView: View {
                     Circle()
                         .fill(palette.errorContainer)
                         .frame(width: 72, height: 72)
-                    Image(systemName: "mic.fill")
+                    Image(systemName: recorder.state == .recording ? "mic.fill" : "mic.slash.fill")
                         .font(.system(size: 32))
-                        .foregroundStyle(palette.error)
+                        .foregroundStyle(palette.onErrorContainer)
                 }
-                Text(JournalFmt.duration(ms: recorder.elapsedMs))
-                    .font(.largeTitle.weight(.bold).monospacedDigit())
-                    .foregroundStyle(palette.onSurface)
-
+                .accessibilityHidden(true)
                 if let err = recorder.errorMessage {
                     Text(err)
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(palette.error)
                         .multilineTextAlignment(.center)
+                } else {
+                    Text(JournalFmt.duration(ms: recorder.elapsedMs))
+                        .font(.largeTitle.weight(.bold).monospacedDigit())
+                        .foregroundStyle(palette.onSurface)
                 }
 
                 HStack(spacing: 16) {
-                    Button("Discard", action: onCancel)
+                    Button(recorder.errorMessage == nil ? "Discard" : "Close", action: onCancel)
                         .foregroundStyle(palette.onSurfaceVariant)
-                    Button {
-                        if let res = recorder.stopAndReturn() {
-                            onStop(res.data, res.durationMs)
-                        } else {
-                            onCancel()
+                        .frame(minHeight: 44)
+                    if recorder.state != .idle {
+                        Button(action: onKeep) {
+                            Label(recorder.state == .recording ? "Stop and keep" : "Keep", systemImage: recorder.state == .recording ? "stop.fill" : "checkmark")
+                                .fontWeight(.semibold)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 10)
+                                .background(palette.primary)
+                                .foregroundStyle(palette.onPrimary)
+                                .clipShape(Capsule())
                         }
-                    } label: {
-                        Label("Stop and keep", systemImage: "stop.fill")
-                            .fontWeight(.semibold)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 10)
-                            .background(palette.primary)
-                            .foregroundStyle(palette.onPrimary)
-                            .clipShape(Capsule())
                     }
                 }
-                Spacer()
+                Spacer(minLength: 0)
             }
             .padding(24)
             .background(palette.background.ignoresSafeArea())
-            .navigationTitle("Recording…")
+            .navigationTitle(recorder.state == .recording ? "Recording…" : (recorder.state == .stopped ? "Recording stopped" : "Voice note"))
             .navigationBarTitleDisplayMode(.inline)
         }
-        .presentationDetents([.height(280)])
+        // Swiping it away by accident would lose the recording.
+        .interactiveDismissDisabled()
+        .presentationDetents([.height(320)])
     }
 }
