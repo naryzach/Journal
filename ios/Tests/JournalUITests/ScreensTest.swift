@@ -612,6 +612,8 @@ final class ScreensTest: XCTestCase {
 
         // Encrypted, so that the way back needs the passphrase.
         flip("Encrypt the backups")
+        // On the small phone it comes up half behind the tabs.
+        reach(app.secureTextFields["Passphrase"].firstMatch)
         type("open sesame", into: "Passphrase")
         type("open sesame", into: "The same again")
         tap("Save the passphrase", scroll: true)
