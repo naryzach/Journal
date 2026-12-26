@@ -89,7 +89,7 @@ final class StorageTests: XCTestCase {
         try zip([
             "manifest.json": Data(#"{"format": \#(format), "app": "Journal", "createdAt": 1700000000000, "appVersion": "1.1.5", "entryCount": 1, "mediaCount": 1, "includesMedia": true}"#.utf8),
             "journals.json": Data(#"[{"id": "j1", "name": "Work", "color": -12616341, "sortOrder": 0, "createdAt": 1}]"#.utf8),
-            "templates.json": Data(##"[{"id": "t1", "name": "Day", "title": "", "body": "## Day", "tags": "work,home", "sortOrder": 0}]"##.utf8),
+            "templates.json": Data(###"[{"id": "t1", "name": "Day", "title": "", "body": "## Day", "tags": "work,home", "sortOrder": 0}]"###.utf8),
             "habits.json": Data(#"[{"id": "h1", "name": "Read", "description": "", "color": -13730510, "icon": "📚", "type": 1, "targetValue": 20.5, "unit": "pages", "frequencyType": 1, "daysOfWeek": 31, "targetDaysPerWeek": 7, "reminderTime": null, "archived": false, "sortOrder": 0, "createdAt": 1, "journalLinked": false}]"#.utf8),
             "habit_records.json": Data(#"[{"id": "r1", "habitId": "h1", "dayEpoch": 20000, "value": 12.0, "completed": false, "notes": "", "updatedAt": 1}]"#.utf8),
             "settings.json": Data(#"{"theme": "s:DARK", "serif": "b:false", "week_start": "i:1", "rem_enabled": "b:true", "rem_hour": "i:21", "rem_days": "i:31", "something_new": "s:?"}"#.utf8),
